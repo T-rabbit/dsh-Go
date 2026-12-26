@@ -116,6 +116,7 @@ export function openNew(ctx, roomId) {
   const actions = el('div', 'hw-sheet-actions');
   const submit = button(adding ? L(ctx, 'roomAddMemberAction') : L(ctx, 'hiveNewRoomStart'), async () => {
     const members = chosenMembers();
+    let openedRoom = null;
     try {
       if (adding) {
         const specs = members.map((member) => ({ agent: member.agent, mode: modeDefault(member.agent) }));
@@ -125,9 +126,11 @@ export function openNew(ctx, roomId) {
       } else {
         const specs = members.map((member, index) => ({ agent: member.agent, mode: modeDefault(member.agent), first: mode === 'split' && index === Number(first.selectedIndex || 0) }));
         for (const key of selectedSessions) specs.push({ session: key, agent: key.split('/')[0], first: false });
-        await ctx.call('room-open', { text: text.value.trim(), members: specs, cwd: cwd.value.trim() || undefined, each: mode === 'each', first: [] });
+        const result = await ctx.call('room-open', { text: text.value.trim(), members: specs, cwd: cwd.value.trim() || undefined, each: mode === 'each', first: [] });
+        openedRoom = result?.room ?? null;
       }
       close();
+      if (openedRoom) ctx.go?.('room', openedRoom);
     } catch (error) { ctx.toast?.(error?.message || String(error)); }
   }, 'primary');
   actions.append(submit); root.append(actions);

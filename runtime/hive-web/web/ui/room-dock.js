@@ -35,6 +35,12 @@ function stillMinutes(still) {
   return Math.max(1, Math.round(still / 60000));
 }
 
+/** `still` is a "last heard" epoch; 0/NaN/absent means no still signal (not the 1970 epoch). */
+export function stillOf(cell) {
+  const ts = Number(cell?.still);
+  return Number.isFinite(ts) && ts > 0 ? ts : null;
+}
+
 export function createRoomDock(ctx, roomId, options = {}) {
   const root = el('div', 'rm-dock');
   const stack = el('div', 'rm-dock-stack');
@@ -70,13 +76,13 @@ export function createRoomDock(ctx, roomId, options = {}) {
     const tasks = room.tasks ?? [];
     const done = room.done ?? tasks.filter((t) => t.state === 'done').length;
     const stuck = stuckOf(model, room);
-    const silent = tasks.find((t) => t.state === 'doing' && (cellOfSeat(model, room, (room.seats ?? []).find((s) => s.id === t.who) ?? {})?.still ?? null) != null);
+    const silent = tasks.find((t) => t.state === 'doing' && stillOf(cellOfSeat(model, room, (room.seats ?? []).find((s) => s.id === t.who) ?? {})) !== null);
     let words;
     if (room.paused) words = L(ctx, 'roomPaused');
     else if (stuck) words = L(ctx, 'roomStuck', { task: stuck.title });
     else if (silent) words = L(ctx, 'hiveStillWho', {
       agent: seatName((room.seats ?? []).find((s) => s.id === silent.who)),
-      minutes: stillMinutes(cellOfSeat(model, room, (room.seats ?? []).find((s) => s.id === silent.who) ?? {})?.still ?? 0),
+      minutes: stillMinutes(stillOf(cellOfSeat(model, room, (room.seats ?? []).find((s) => s.id === silent.who) ?? {})) ?? 0),
     });
     else if (room.question) words = L(ctx, 'roomSideTasks');
     else words = `${done}/${tasks.length} · ${L(ctx, 'roomBoard')}`;
@@ -99,10 +105,11 @@ export function createRoomDock(ctx, roomId, options = {}) {
 
   function liveCard(isFront, who) {
     const lead = who[0];
+    const leadStill = stillOf(lead);
     const words = lead.waiting
       ? L(ctx, 'hiveWaitsForYou')
-      : lead.still != null
-        ? L(ctx, 'hiveStill', { minutes: stillMinutes(lead.still) })
+      : leadStill !== null
+        ? L(ctx, 'hiveStill', { minutes: stillMinutes(leadStill) })
         : (lead.doing?.title || lead.doing?.name || L(ctx, 'roomLiveThinking'));
     const card = el('section', 'rm-dock-card' + (isFront ? ' rm-dock-front' : ' rm-dock-behind'));
     card.dataset.card = 'live';

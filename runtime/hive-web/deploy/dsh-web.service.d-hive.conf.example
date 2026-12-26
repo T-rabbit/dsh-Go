@@ -2,9 +2,10 @@
 # 阶段 2 不修改 dsh-web.service（会中断当前会话），只在安全窗口由验收方执行。
 # 先：hive-web 启动并已写出 /root/.dsh-go/agents/dsh/hive.yml（webHive.start() 生成）。
 # 验证：dsh --profile web --patch /root/.dsh-go/agents/dsh/hive.yml --dump-config
-# 然后才在下面原行末尾加 --patch 并 systemctl daemon-reload && systemctl restart dsh-web.service
+# --patch 必须在 --profile web 之后、--host 之前（顺序错了 dsh 会当 app 参数）：
+# 改完执行 systemctl daemon-reload && systemctl restart dsh-web.service
 [Service]
 ExecStart=
-ExecStart=/usr/local/bin/pnpm dsh --profile web --host 127.0.0.1 --port 5090 --trusted-host 192.168.8.31:5090 --public-url http://192.168.8.31:5090/ --no-open --patch /root/.dsh-go/agents/dsh/hive.yml
+ExecStart=/usr/local/bin/pnpm dsh --profile web --patch /root/.dsh-go/agents/dsh/hive.yml --host 127.0.0.1 --port 5090 --trusted-host 192.168.8.31:5090 --public-url http://192.168.8.31:5090/ --no-open
 Restart=always
 RestartSec=3

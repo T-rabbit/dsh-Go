@@ -327,8 +327,8 @@ export function busyCount(model) { return model.cells.filter(cell => cell.busy).
 
 /** "3 分钟没动静" once [session] has been quiet (null when it has not). */
 export function isQuiet(session, now = Date.now()) {
-  if (session?.still == null) return null;
-  return tr('zh', 'hiveStill', { minutes: hiveStillMinutes(session.still, now) });
+  if (!(Number(session?.still) > 0)) return null;
+  return tr('zh', 'hiveStill', { minutes: hiveStillMinutes(Number(session.still), now) });
 }
 
 /** RoomDigest — the few lines a room side panel leads with (room_chronicle.dart of). */
@@ -343,7 +343,7 @@ export function deriveDigest(room, { model = null, lang = 'zh', now = Date.now()
   for (const task of tasks) if (task.state === 'doing') {
     const cellId = room.cells?.[task.who];
     const since = model?.cells.find(cell => cell.id === cellId)?.still;
-    if (since != null) held.push(tr(lang, 'roomDigestSilent', { agent: seatName(task.who), task: task.title, minutes: hiveStillMinutes(since, now) }));
+    if (Number(since) > 0) held.push(tr(lang, 'roomDigestSilent', { agent: seatName(task.who), task: task.title, minutes: hiveStillMinutes(Number(since), now) }));
   }
   if (model) {
     const st = stuck(model, room, now);

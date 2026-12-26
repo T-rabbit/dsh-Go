@@ -17,6 +17,11 @@ export function stillMinutes(since, now) {
   return Math.max(1, Math.floor((now - since) / 60000));
 }
 
+export function stillOf(cell) {
+  const ts = Number(cell?.still);
+  return Number.isFinite(ts) && ts > 0 ? ts : null;
+}
+
 function doingText(doing) {
   if (!doing) return null;
   if (doing.title) return String(doing.title);
@@ -37,10 +42,11 @@ function liveLine(ctx, raw, onSelect, opts) {
   const where = typeof opts.where === 'function' ? opts.where(raw)
     : (raw && typeof raw.where === 'string' ? raw.where : null);
 
+  const cellStill = stillOf(cell);
   const words = cell.waiting
     ? tx(ctx, 'hiveWaitsForYou')
-    : cell.still != null
-      ? tx(ctx, 'hiveStill', { minutes: stillMinutes(cell.still, now) })
+    : cellStill !== null
+      ? tx(ctx, 'hiveStill', { minutes: stillMinutes(cellStill, now) })
       : (doingText(cell.doing) ?? tx(ctx, 'roomLiveThinking'));
 
   const line = el('button', 'hv-live__line');

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { nextTheme } from '../web/lib/state/hive-front.js';
 import { allAgents } from '../web/ui/new-room.js';
+import { stillOf } from '../web/ui/room-dock.js';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
 
@@ -64,4 +65,36 @@ test('auto theme first click flips the visible appearance; language and a11y str
   assert.match(main, /ctx\.tr\('关闭', 'Close'\)/);
   assert.match(main, /setConn\(conn\.dataset\.status \|\| 'offline'\)/);
   assert.match(read('../web/ui/hive-map.js'), /ctx\.lang === 'en' \? ', ' : '，'/);
+});
+
+test('epoch-0 still is ignored everywhere a still timestamp is read', () => {
+  assert.equal(stillOf({ still: 0 }), null);
+  assert.equal(stillOf({ still: '0' }), null);
+  assert.equal(stillOf({}), null);
+  assert.equal(stillOf(null), null);
+  assert.equal(stillOf({ still: 1700000000000 }), 1700000000000);
+});
+
+test('mobile room header hides the duplicated title block and the composer textarea has no global min-height', () => {
+  const css = read('../web/styles/room.css');
+  assert.match(css, /@media \(max-width: 639px\) \{[\s\S]*?\.rm-header \.rm-head-main \{ display: none; \}/);
+  assert.match(css, /\.rm-composer-input \{[^}]*min-height: 0;/);
+});
+
+test('room-open success navigates to the new room and style/time copy is unified', () => {
+  const newRoom = read('../web/ui/new-room.js');
+  assert.match(newRoom, /openedRoom = result\?\.room/);
+  assert.match(newRoom, /ctx\.go\?\.\('room', openedRoom\)/);
+  const side = read('../web/ui/room-side.js');
+  assert.match(side, /TR\(ctx, '分页', 'Page'\)/);
+  assert.doesNotMatch(side, /'页面'/);
+  assert.match(side, /roomSpanMinutes/);
+  assert.match(side, /'<1 分钟'/);
+});
+
+test('deploy template puts --patch after --profile web and before --host', () => {
+  const example = read('../deploy/dsh-web.service.d-hive.conf.example');
+  assert.match(example, /--profile web --patch \/root\/\.dsh-go\/agents\/dsh\/hive\.yml --host 127\.0\.0\.1 --port 5090/);
+  assert.doesNotMatch(example, /--no-open --patch/);
+  assert.match(read('../deploy/README.md'), /--profile web` 之后、`--host` 之前/);
 });

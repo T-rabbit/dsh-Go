@@ -53,8 +53,8 @@ export function roomStatus(ctx, room, model, now) {
   for (const task of doing) {
     const seat = seatById(room, task.who);
     const cell = cellOfSeat(model, room, seat);
-    if (cell && cell.still != null) {
-      const minutes = Math.max(1, Math.floor((now - cell.still) / 60000));
+    if (cell && Number(cell.still) > 0) {
+      const minutes = Math.max(1, Math.floor((now - Number(cell.still)) / 60000));
       if (minutes >= 4) return [tx(ctx, 'hiveStillWho', { agent: seatName(seat), minutes }), true];
     }
   }
@@ -85,8 +85,8 @@ function lastSaid(room) {
 
 function nowText(ctx, cell, now) {
   if (!cell) return null;
-  if (cell.still != null) {
-    return tx(ctx, 'hiveStill', { minutes: Math.max(1, Math.floor((now - cell.still) / 60000)) });
+  if (Number(cell.still) > 0) {
+    return tx(ctx, 'hiveStill', { minutes: Math.max(1, Math.floor((now - Number(cell.still)) / 60000)) });
   }
   if (cell.doing) return cell.doing.title || cell.doing.name || tx(ctx, 'hiveBusy');
   return null;

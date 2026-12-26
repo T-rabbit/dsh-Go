@@ -37,8 +37,8 @@ function cellBody(ctx, model, cell, now, opts) {
   if (cell.doing) {
     box.append(el('p', 'hv-panel__doing', `${tx(ctx, 'hiveBusy')} · ${doingText(cell.doing) ?? ''}`));
   }
-  if (cell.still != null) {
-    const minutes = Math.max(1, Math.floor((now - cell.still) / 60000));
+  if (Number(cell.still) > 0) {
+    const minutes = Math.max(1, Math.floor((now - Number(cell.still)) / 60000));
     box.append(el('p', 'hv-panel__still', tx(ctx, 'hiveStill', { minutes })));
   }
   if (task) {
