@@ -246,7 +246,7 @@ export class AgentHub {
    * `mcpLenders`: optional per-session MCP lenders with lifecycle hooks (`lend(cwd, mcpKey)` -> `{ servers, bind?, onTurnStart?, onTurnEnd?, onCancel?, end? }`).
    * `peers`: its sessions may talk to each other, and to those of these further drivers (peers.js).
    */
-  constructor({ dataRoot, logger, appVersion, maxLive, idleMs, installTimeoutMs, load, gatewayFactory, mcpServers, mcpLenders, onSessionEvent, peers, cliEnv, wslScanner } = {}) {
+  constructor({ dataRoot, logger, appVersion, maxLive, idleMs, installTimeoutMs, load, gatewayFactory, mcpServers, mcpLenders, onSessionEvent, peers, cliEnv, wslScanner, peerDrivers = [] } = {}) {
     // Native phone launchers set these paths; an observer's platform cannot identify this host.
     this.#phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
     // Phone launchers run inside the OS app sandbox, even when parent Node has a non-root UID
@@ -275,7 +275,12 @@ export class AgentHub {
     this.#mcpLenders = Array.isArray(mcpLenders) ? mcpLenders.filter(lender => typeof lender?.lend === 'function') : [];
     this.#onSessionEvent = typeof onSessionEvent === 'function' ? onSessionEvent : undefined;
     if (peers) {
-      this.#peers = new Peers([this.#driver(), ...peers], { logger });
+      const builtin = this.#driver();
+      if (peerDrivers.length > 0) {
+        const owns = builtin.owns;
+        builtin.owns = key => owns(key) && !peerDrivers.some(driver => driver.owns(key));
+      }
+      this.#peers = new Peers([builtin, ...peers, ...peerDrivers], { logger });
       this.#peerDefaults = new PeerDefaults(dataRoot);
       const nativeDsh = peers.find(driver => driver.owns('dsh/'));
       this.#webDsh = nativeDsh?.available;

@@ -1,0 +1,18 @@
+# /etc/systemd/system/dsh-hive-web.service 参考（阶段 2 不安装）
+[Unit]
+Description=DSH Go Hive Web (hive-web)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/docker-compose/dsh-Go
+ExecStart=/usr/bin/node /root/docker-compose/dsh-Go/runtime/hive-web/bin/hive-web.js --host 0.0.0.0 --port 5095 --data-root /root/.dsh-go/agents --public-origin https://hive.cucc.734000.xyz:2083 --trusted-proxy 192.168.8.28
+# 默认 access-token 在 <data-root>/hive-web/access-token (0600)；也可用 HIVE_WEB_TOKEN 固定。
+Environment=HIVE_WEB_AGY_GEMINI_ROOT=/root/workspace/agy-web-suite/data/gemini
+Environment=HIVE_WEB_AGY_CONTAINER=antigravity-web-suite
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

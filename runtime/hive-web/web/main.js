@@ -1,0 +1,363 @@
+// Hive Web app shell: auth gate → channel → raw feed store → routes → top bar.
+// Everything is native ES modules. No HTML strings, no inline script/style.
+import { el, button, icon } from './lib/dom.js';
+import { HiveChannel } from './lib/state/channel.js';
+import { buildModel } from './lib/state/hive-model.js';
+import { nextTheme, readFront, writeFront } from './lib/state/hive-front.js';
+import { readTalkStyle, writeTalkStyle } from './lib/state/hive-talk-style.js';
+import { t as translate } from './lib/state/l10n.js';
+import { mountHive } from './ui/hive-page.js';
+import { mountRoom } from './ui/room-page.js';
+import { mountSession } from './ui/session-view.js';
+import { mountLogin } from './ui/login-view.js';
+import { openSide } from './ui/room-side.js';
+import { openNew } from './ui/new-room.js';
+import { openSeat } from './ui/seat-config.js';
+
+const app = document.getElementById('app');
+const front = readFront();
+let lang = front.lang || 'zh';
+let theme = front.theme || 'auto';
+let style = readTalkStyle();
+const modelListeners = new Set();
+const openModals = new Set();
+
+const raw = {
+  host: null,
+  devices: new Map(), // id -> here body
+  rooms: new Map(),   // id -> { id, host, records: Map<id, record>, title, cwd, synced }
+  talk: [],
+};
+let roomSubs = new Map(); // id -> [unsubscribe...]
+let feedSubs = [];        // hive / talk unsubscribe
+let modelTimer = null;
+
+const ctx = {
+  model: buildModel({}),
+  lang,
+  style,
+  channel: null,
+  t(key, params) { return translate(ctx.lang, key, params || {}); },
+  tr(zh, en) { return ctx.lang === 'en' ? en : zh; },
+  to(key, params) { return translate(ctx.lang, key, params); },
+  at(until) { return snapshot(until); },
+  call(op, params) {
+    return ctx.channel.call(op, params || {}).catch(error => {
+      ctx.toast(error?.message || String(error));
+      throw error;
+    });
+  },
+  toast,
+  go,
+  back() { if (location.hash && location.hash !== '#/hive') history.back(); else go('hive'); },
+  modal(content, className = '') { return openModal(content, className); },
+  onModel(listener) { modelListeners.add(listener); return () => modelListeners.delete(listener); },
+  openSide(roomId, onRecipient) { return openSide(ctx, roomId, onRecipient); },
+  openNew(roomId) { return openNew(ctx, roomId); },
+  openSeat(roomId, seatId) { return openSeat(ctx, roomId, seatId); },
+  setStyle(next) { style = next; ctx.style = next; writeTalkStyle(next); rerender(); },
+  async pickFiles(files) {
+    const list = Array.from(files || []);
+    return Promise.all(list.map(async file => ({
+      name: file.name, mediaType: file.type || 'application/octet-stream', data: bytesToBase64(new Uint8Array(await file.arrayBuffer())),
+    })));
+  },
+  showFile(roomId, file, taskId) { return showFile(roomId, file, taskId); },
+};
+
+// ── raw store: hive feed → here + room index → per-room record feeds ────────
+
+function snapshot(until = null) {
+  return buildModel({
+    devices: [...raw.devices.values()],
+    rooms: [...raw.rooms.values()].filter(room => !room.deleted).map(room => ({
+      id: room.id, host: room.host, records: [...room.records.values()],
+    })),
+    talk: raw.talk,
+  }, { until });
+}
+
+function scheduleModel() {
+  if (modelTimer) return;
+  modelTimer = setTimeout(() => {
+    modelTimer = null;
+    ctx.model = snapshot();
+    for (const listener of [...modelListeners]) { try { listener(ctx.model); } catch { /* a closed view */ } }
+    currentView?.update?.(ctx.model);
+    updateTop();
+  }, 30);
+}
+
+function resetStore() {
+  for (const unsub of feedSubs) try { unsub(); } catch { /* gone */ }
+  feedSubs = [];
+  for (const list of roomSubs.values()) for (const unsub of list) try { unsub(); } catch { /* gone */ }
+  roomSubs = new Map();
+  raw.host = null; raw.devices = new Map(); raw.rooms = new Map(); raw.talk = [];
+}
+
+function addRecord(room, body) {
+  if (!body || typeof body !== 'object' || body.id === undefined || body.at === undefined) return;
+  room.records.set(body.id, body);
+  scheduleModel();
+}
+
+function subscribeRoom(id, index) {
+  if (roomSubs.has(id) || !raw.host) return;
+  const room = raw.rooms.get(id);
+  if (!room) return;
+  const host = raw.host;
+  const subs = [];
+  const take = entries => { for (const entry of entries || []) addRecord(room, entry?.[1]); };
+  subs.push(ctx.channel.subscribe(`${host}/t/${id}`, take));
+  // New hosts mirror the complete record as log and then live, both on the same positions.
+  subs.push(ctx.channel.subscribe(`${host}/t/${id}/log`, take));
+  subs.push(ctx.channel.subscribe(`${host}/t/${id}/live`, take));
+  roomSubs.set(id, subs);
+}
+
+function onHiveEntries(entries, change) {
+  if (change?.reset) { for (const [id, list] of roomSubs) for (const u of list) try { u(); } catch {} roomSubs = new Map(); raw.rooms = new Map(); }
+  for (const entry of entries || []) {
+    const body = entry?.[1];
+    if (!body || typeof body !== 'object') continue;
+    if (body.here && typeof body.here === 'object') {
+      raw.devices.set(body.here.id, body.here);
+    }
+    if (typeof body.room === 'string' || typeof body.room === 'number') {
+      const id = String(body.room);
+      if (body.deleted === true) {
+        raw.rooms.delete(id);
+        for (const u of roomSubs.get(id) || []) try { u(); } catch {}
+        roomSubs.delete(id);
+      } else {
+        const room = raw.rooms.get(id) ?? { id, host: raw.host, records: new Map(), title: '', cwd: '' };
+        room.host = raw.host;
+        if (typeof body.title === 'string') room.title = body.title;
+        if (typeof body.cwd === 'string') room.cwd = body.cwd;
+        raw.rooms.set(id, room);
+        subscribeRoom(id, body);
+      }
+    }
+  }
+  scheduleModel();
+}
+
+function onTalkEntries(entries, change) {
+  if (change?.reset) raw.talk = [];
+  for (const entry of entries || []) {
+    const body = entry?.[1];
+    if (body && typeof body === 'object') raw.talk.push(body);
+  }
+  scheduleModel();
+}
+
+function ensureFeeds(host) {
+  if (raw.host === host) return;
+  if (raw.host !== null) resetStore();
+  raw.host = host;
+  feedSubs.push(ctx.channel.subscribe(`${host}/hive`, onHiveEntries));
+  feedSubs.push(ctx.channel.subscribe(`${host}/talk`, onTalkEntries));
+  scheduleModel();
+}
+
+// ── top bar, connection status, routing ─────────────────────────────────────
+
+const shell = el('div', 'app-shell');
+const bar = el('header', 'app-bar');
+const backBtn = el('button', 'app-back');
+backBtn.type = 'button'; backBtn.setAttribute('aria-label', '返回');
+backBtn.append(icon('back', 20));
+const titles = el('div', 'app-title-wrap');
+const titleEl = el('div', 'app-title', '');
+const subEl = el('div', 'app-sub', '');
+titles.append(titleEl, subEl);
+const actions = el('div', 'app-actions');
+const conn = el('span', 'app-conn');
+const connDot = el('i', 'dot'); connDot.setAttribute('aria-hidden', 'true');
+const connText = el('span', '');
+conn.append(connDot, connText);
+const langBtn = el('button', 'app-icon app-language'); langBtn.type = 'button';
+const themeBtn = el('button', 'app-icon'); themeBtn.type = 'button';
+actions.append(conn, langBtn, themeBtn);
+bar.append(backBtn, titles, actions);
+const viewHost = el('main', 'app-view');
+shell.append(bar, viewHost);
+app.replaceChildren(shell);
+
+let currentView = null;
+let currentRoute = null;
+
+function parseHash() {
+  const raw = decodeURIComponent((location.hash || '').replace(/^#/, '')) || '/hive';
+  const parts = raw.split('/').filter(Boolean);
+  if (parts[0] === 'room' && parts[1]) return { name: 'room', id: parts[1] };
+  if (parts[0] === 'session' && parts[1]) return { name: 'session', key: parts.slice(1).join('/') };
+  return { name: 'hive' };
+}
+
+function rerender() {
+  currentView?.destroy?.();
+  currentView = null;
+  viewHost.replaceChildren();
+  currentRoute = parseHash();
+  try {
+    if (currentRoute.name === 'room') currentView = mountRoom(viewHost, ctx, currentRoute.id);
+    else if (currentRoute.name === 'session') currentView = mountSession(viewHost, ctx, currentRoute.key);
+    else currentView = mountHive(viewHost, ctx);
+    currentView?.update?.(ctx.model);
+  } catch (error) {
+    viewHost.append(el('p', 'card danger', `页面加载失败：${error?.message || error}`));
+  }
+  updateTop();
+}
+
+function go(to, id) {
+  if (to === 'room') location.hash = `#/room/${encodeURIComponent(id)}`;
+  else if (to === 'session') location.hash = `#/session/${encodeURIComponent(id)}`;
+  else location.hash = '#/hive';
+}
+
+function updateTheme() {
+  if (theme === 'auto') document.documentElement.removeAttribute('data-theme');
+  else document.documentElement.dataset.theme = theme;
+  themeBtn.replaceChildren(icon(theme === 'dark' ? 'moon' : 'sun', 20));
+  themeBtn.setAttribute('aria-label', ctx.tr('切换主题', 'Toggle theme'));
+}
+
+function updateTop() {
+  document.documentElement.lang = ctx.lang === 'en' ? 'en' : 'zh-CN';
+  langBtn.textContent = ctx.lang === 'zh' ? 'EN' : '中';
+  langBtn.setAttribute('aria-label', ctx.tr('切换语言', 'Switch language'));
+  themeBtn.setAttribute('aria-label', ctx.tr('切换主题', 'Toggle theme'));
+  themeBtn.replaceChildren(icon(theme === 'dark' ? 'moon' : 'sun', 20));
+  backBtn.setAttribute('aria-label', ctx.tr('返回', 'Back'));
+  setConn(conn.dataset.status || 'offline');
+  backBtn.hidden = currentRoute?.name === 'hive' || currentRoute === null;
+  const m = ctx.model;
+  if (currentRoute?.name === 'room') {
+    const room = m.room?.(currentRoute.id);
+    titleEl.textContent = room?.title || ctx.t('desktopHiveRooms');
+    subEl.textContent = room ? `${room.seats?.length ?? 0} ${ctx.tr('位成员', 'members')}` : '';
+  } else if (currentRoute?.name === 'session') {
+    const s = m.sessions?.find(item => item.key === currentRoute.key);
+    titleEl.textContent = s?.title || s?.name || currentRoute.key;
+    subEl.textContent = s?.label || '';
+  } else {
+    titleEl.textContent = ctx.t('hiveTitle');
+    subEl.textContent = ctx.t('hiveSubtitle');
+  }
+}
+
+backBtn.addEventListener('click', () => ctx.back());
+langBtn.addEventListener('click', () => {
+  lang = lang === 'zh' ? 'en' : 'zh';
+  ctx.lang = lang; writeFront({ lang });
+  rerender();
+});
+themeBtn.addEventListener('click', () => {
+  theme = nextTheme(theme, Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches));
+  writeFront({ theme }); updateTheme();
+});
+window.addEventListener('hashchange', rerender);
+
+function setConn(status) {
+  conn.dataset.status = status;
+  connText.textContent = status === 'online' ? ctx.tr('在线', 'online') : status === 'connecting' ? ctx.tr('连接中…', 'connecting…') : ctx.tr('离线', 'offline');
+}
+
+// ── modal, toast, files ─────────────────────────────────────────────────────
+
+function toast(text) {
+  const node = el('div', 'hw-toast', String(text));
+  node.setAttribute('role', 'status');
+  document.body.append(node);
+  setTimeout(() => node.remove(), 2600);
+}
+
+function openModal(content, className = '') {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'hw-modal' + (className ? ' ' + className : '');
+  const closer = document.createElement('button');
+  closer.type = 'button'; closer.className = 'hw-modal-close'; closer.setAttribute('aria-label', ctx.tr('关闭', 'Close'));
+  closer.append(icon('close', 18));
+  dialog.append(closer, content);
+  const close = () => { if (dialog.open) dialog.close(); dialog.remove(); openModals.delete(close); };
+  closer.addEventListener('click', close);
+  dialog.addEventListener('click', event => { if (event.target === dialog) close(); });
+  dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
+  openModals.add(close);
+  document.body.append(dialog);
+  try { dialog.showModal(); } catch { dialog.setAttribute('open', ''); }
+  return close;
+}
+
+function bytesToBase64(bytes) {
+  let text = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(text);
+}
+
+function base64ToBytes(data) {
+  const binary = atob(String(data || ''));
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
+async function showFile(roomId, file, taskId) {
+  try {
+    const task = taskId ?? file?.task;
+    const path = file?.path ?? file?.name;
+    const result = task
+      ? await ctx.channel.call('room-made', { room: roomId, task, path })
+      : await ctx.channel.call('room-file', { room: roomId, file: file?.id });
+    const bytes = base64ToBytes(result.data);
+    const type = result.mediaType || 'application/octet-stream';
+    const url = URL.createObjectURL(new Blob([bytes], { type }));
+    const box = el('div', 'hw-file-preview');
+    box.append(el('h2', 'hw-file-name', result.name || file?.name || 'file'));
+    if (type.startsWith('image/')) {
+      const img = document.createElement('img'); img.src = url; img.alt = result.name || ''; img.className = 'hw-file-image';
+      box.append(img);
+    } else {
+      box.append(el('p', 'muted', `${type} · ${result.size ?? bytes.length} B`));
+    }
+    const link = el('a', 'primary hw-file-download', ctx.tr('下载', 'Download'));
+    link.href = url; link.download = result.name || file?.name || 'file';
+    box.append(link);
+    const close = ctx.modal(box, 'hw-file-modal');
+    const oldClose = close;
+    return () => { URL.revokeObjectURL(url); oldClose(); };
+  } catch (error) { toast(error?.message || String(error)); }
+}
+
+// ── boot ────────────────────────────────────────────────────────────────────
+
+async function boot() {
+  try {
+    const response = await fetch('/api/auth/status', { cache: 'no-store', credentials: 'same-origin' });
+    if (response.status === 401) {
+      const loginCtx = { lang, tr: (zh, en) => (lang === 'en' ? en : zh), t: (key, params) => translate(lang, key, params || {}) };
+      mountLogin(app, loginCtx);
+      return;
+    }
+    if (!response.ok) throw new Error(`auth status ${response.status}`);
+  } catch (error) {
+    app.replaceChildren(el('div', 'app-boot', `无法连接 hive-web：${error?.message || error}`));
+    return;
+  }
+  ctx.lang = lang; ctx.style = style;
+  updateTheme();
+  const channel = new HiveChannel({
+    onStatus: status => { setConn(status); },
+    onReady: host => { ensureFeeds(host); },
+  });
+  ctx.channel = channel;
+  setConn(channel.status);
+  window.addEventListener('beforeunload', () => channel.close(), { once: true });
+  rerender();
+  channel.connect();
+}
+
+boot();

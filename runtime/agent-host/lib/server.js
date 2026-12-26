@@ -50,8 +50,9 @@ function error(res, status, code, message) { send(res, status, { error: { code, 
  * [build]: the installed version this is, when the runner (service/run.mjs) started it; [onRestart]
  * is then called once it has closed to let the installed version take over. [gateway] and [dsh] are for tests:
  * options of the Gateway (gateway/gateway.js) and of createDsh (dsh.js).
+ * [peerDrivers]: extra peer drivers beside the built-in one (default [], same behaviour as before).
  */
-export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = DEFAULT_DATA_ROOT, logger, build, onRestart, gateway: gatewayOptions, dsh: dshOptions, remote: remoteOptions, hub: hubOptions } = {}) {
+export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = DEFAULT_DATA_ROOT, logger, build, onRestart, gateway: gatewayOptions, dsh: dshOptions, remote: remoteOptions, hub: hubOptions, peerDrivers = [] } = {}) {
   await mkdir(dataRoot, { recursive: true });
   const last = await lastHost(dataRoot), lastPort = Number(last?.url?.split(':').at(-1));
   const token = last?.token ?? randomBytes(32).toString('base64url');
@@ -68,7 +69,7 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
   const diagnosticLog = createDiagnosticLog(dataRoot, logger);
   const cliEnv = new CliEnvironmentManager();
   const webHive = createWebHive(dataRoot);
-  const hub = new AgentHub({ dataRoot, logger: diagnosticLog, appVersion: VERSION, mcpServers: dshMcpServers, peers: [webHive.driver], cliEnv, ...hubOptions });
+  const hub = new AgentHub({ dataRoot, logger: diagnosticLog, appVersion: VERSION, mcpServers: dshMcpServers, peers: [webHive.driver], cliEnv, ...hubOptions, peerDrivers: [...(hubOptions?.peerDrivers ?? []), ...peerDrivers] });
   const routes = createAgentRoutes({ send, getHub: () => hub });
   const startedAt = Date.now();
   let closing, release, restarting, gateway, remote, autostartReading;

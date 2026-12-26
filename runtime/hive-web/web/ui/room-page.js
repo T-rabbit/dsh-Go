@@ -1,0 +1,393 @@
+// The room page: RoomHeader → RoomTalk → RoomDock → HiveAsks → RoomComposer; a wide screen
+// puts RoomBoard beside the talk. One entry point: mountRoom(root, ctx, roomId).
+import { el, icon } from '../lib/dom.js';
+import { createRoomTalk } from './room-talk.js';
+import { createRoomDock } from './room-dock.js';
+import { createRoomBoard } from './room-board.js';
+import { renderAsks } from './hive-asks.js';
+
+const L = (ctx, key, params) => (typeof ctx.t === 'function' ? ctx.t(key, params ?? {}) : key);
+const TR = (ctx, zh, en) => (typeof ctx.tr === 'function' ? ctx.tr(zh, en) : (ctx.lang === 'en' ? en : zh));
+
+function seatName(seat) {
+  return seat?.name || seat?.label || seat?.agent || seat?.id || '';
+}
+
+function seatOfCell(room, cellId) {
+  for (const seat of room.seats ?? []) if (room.cells?.[seat.id] === cellId) return seat;
+  return null;
+}
+
+function fileLimit(model, room) {
+  const device = (model.devices ?? []).find((d) => d.id === (room.host ?? room.source?.id));
+  const cap = device?.files ?? model.files?.[room.host ?? ''] ?? null;
+  if (cap && typeof cap === 'object' && !Array.isArray(cap) && (cap.maxFiles || cap.maxFileBytes || cap.maxMessageBytes)) return cap;
+  return null;
+}
+
+export function mountRoom(root, ctx, roomId) {
+  let model = null;
+  let room = null;
+  let to = null;
+  let files = [];
+  let asksSig = '';
+  let waitsSig = '';
+  let modalBoard = null;
+
+  const page = el('div', 'rm-page');
+  const header = el('header', 'rm-header');
+  const body = el('div', 'rm-body');
+  const col = el('div', 'rm-col');
+  const talkHost = el('div', 'rm-talk-host');
+  const dockHost = el('div', 'rm-dock-host');
+  const asksHost = el('div', 'rm-asks-host');
+  const waitsHost = el('div', 'rm-waits-host');
+  const composerHost = el('div', 'rm-composer-host');
+  const boardHost = el('aside', 'rm-board-host');
+  const missing = el('div', 'rm-missing');
+
+  col.append(talkHost, dockHost, asksHost, waitsHost, composerHost);
+  body.append(col, boardHost, missing);
+  page.append(header, body);
+  root.textContent = '';
+  root.append(page);
+
+  const talk = createRoomTalk(ctx, roomId, { onEnter: (cellId) => enterCell(cellId) });
+  const dock = createRoomDock(ctx, roomId, { onOpenCell: (cell) => enterCell(cell?.id) });
+  const board = createRoomBoard(ctx, roomId, {});
+  talkHost.append(talk.el);
+  dockHost.append(dock.el);
+  boardHost.append(board.el);
+
+  function enterCell(cellId) {
+    if (!cellId || cellId === 'you') return;
+    const cell = (model?.cells ?? []).find((c) => c.id === cellId);
+    let key = cell?.key ?? null;
+    if (!key) key = seatOfCell(room, cellId)?.key ?? null;
+    if (key) ctx.go?.('session', key);
+  }
+
+  // ---- header ----
+
+  function pickRecipient() {
+    if (typeof ctx.openSide === 'function') {
+      ctx.openSide(roomId, (seatId) => {
+        to = seatId || null;
+        renderHeader();
+        renderComposer();
+        input.focus();
+      });
+    }
+  }
+
+  function toggleStyle() {
+    const next = ctx.style === 'bubbles' ? 'page' : 'bubbles';
+    if (typeof ctx.setStyle === 'function') ctx.setStyle(next); else ctx.style = next;
+    apply(model);
+  }
+
+  function openBoard() {
+    const wrap = el('div', 'rm-board-modal');
+    const modalBoardInst = createRoomBoard(ctx, roomId, {});
+    wrap.append(modalBoardInst.el);
+    if (model) modalBoardInst.update(model);
+    modalBoard = modalBoardInst;
+    if (typeof ctx.modal === 'function') ctx.modal(wrap, 'rm-board-modal-dialog');
+    else wrap.remove();
+  }
+
+  function renderHeader() {
+    header.textContent = '';
+    const back = el('button', 'icon-btn rm-head-back');
+    back.type = 'button';
+    back.setAttribute('aria-label', TR(ctx, '返回', 'Back'));
+    back.append(icon('back', 20));
+    back.addEventListener('click', () => ctx.back?.());
+    header.append(back);
+    if (!room) return;
+
+    const seats = room.seats ?? [];
+    const spread = new Set(seats.map((s) => s.node)).size > 1;
+    const main = el('button', 'rm-head-main');
+    main.type = 'button';
+    main.addEventListener('click', () => pickRecipient());
+
+    const line = el('div', 'rm-head-line');
+    line.append(el('span', 'rm-head-title', room.title || room.id || ''));
+    const total = (room.tasks ?? []).length;
+    if (total) line.append(el('span', 'rm-head-progress', `${room.done ?? 0}/${total}`));
+    main.append(line);
+
+    const sub = el('div', 'rm-head-sub');
+    sub.append(el('span', 'rm-head-count', spread
+      ? L(ctx, 'hiveCountsQuiet', { devices: new Set(seats.map((s) => s.node)).size, agents: seats.length })
+      : L(ctx, 'roomMembers', { agents: seats.length })));
+    if (room.cwd) sub.append(el('span', 'rm-head-cwd', room.cwd));
+    main.append(sub);
+    header.append(main);
+
+    if (total) header.append(segments());
+
+    const recipient = el('button', 'rm-head-to');
+    recipient.type = 'button';
+    const seat = to ? seats.find((s) => s.id === to) : null;
+    recipient.textContent = seat ? '@' + seatName(seat) : L(ctx, 'hiveEverybody');
+    recipient.setAttribute('aria-label', TR(ctx, '对谁说', 'Who to tell'));
+    recipient.addEventListener('click', () => pickRecipient());
+    header.append(recipient);
+
+    const members = el('button', 'icon-btn rm-head-members');
+    members.type = 'button';
+    members.setAttribute('aria-label', L(ctx, 'roomMembersTitle'));
+    members.append(icon('users', 20));
+    members.addEventListener('click', () => pickRecipient());
+    header.append(members);
+
+    const style = el('button', 'rm-head-style');
+    style.type = 'button';
+    style.textContent = ctx.style === 'bubbles' ? TR(ctx, '气泡', 'Bubbles') : TR(ctx, '分页', 'Page');
+    style.setAttribute('aria-label', TR(ctx, '切换聊天样式', 'Switch chat style'));
+    style.addEventListener('click', toggleStyle);
+    header.append(style);
+
+    const boardBtn = el('button', 'rm-head-board');
+    boardBtn.type = 'button';
+    boardBtn.textContent = L(ctx, 'roomBoard');
+    boardBtn.addEventListener('click', openBoard);
+    header.append(boardBtn);
+  }
+
+  function segments() {
+    const box = el('span', 'rm-segments rm-head-segments');
+    for (const task of room.tasks ?? []) {
+      const seg = el('span', 'rm-seg rm-seg-' + (task.state || 'open'));
+      seg.style.setProperty('--part', String(task.state === 'done' ? 1 : (task.steps?.length ? (task.step ?? 0) / task.steps.length : 0)));
+      box.append(seg);
+    }
+    return box;
+  }
+
+  // ---- composer ----
+
+  const composer = el('div', 'rm-composer');
+  const fileTray = el('div', 'rm-composer-files');
+  const crow = el('div', 'rm-composer-row');
+  const attach = el('button', 'icon-btn rm-attach');
+  const atBtn = el('button', 'rm-at');
+  const input = el('textarea', 'rm-composer-input');
+  const sendBtn = el('button', 'icon-btn primary rm-composer-send');
+  const filePick = document.createElement('input');
+  filePick.type = 'file';
+  filePick.multiple = true;
+  filePick.hidden = true;
+
+  function buildComposer() {
+    attach.type = 'button';
+    attach.append(icon('paperclip', 18));
+    attach.setAttribute('aria-label', L(ctx, 'hiveFilesAdd'));
+    attach.addEventListener('click', () => filePick.click());
+
+    atBtn.type = 'button';
+    atBtn.textContent = '@';
+    atBtn.setAttribute('aria-label', TR(ctx, '选择对谁说', 'Choose who to tell'));
+    atBtn.addEventListener('click', pickRecipient);
+
+    input.rows = 1;
+    input.addEventListener('input', () => {
+      autoGrow();
+      updateSendState();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        sendNow();
+      }
+    });
+
+    sendBtn.type = 'button';
+    sendBtn.append(icon('send', 18));
+    sendBtn.setAttribute('aria-label', L(ctx, 'hiveSend'));
+    sendBtn.addEventListener('click', sendNow);
+
+    filePick.addEventListener('change', async () => {
+      try {
+        const picked = await ctx.pickFiles(filePick.files);
+        if (picked?.length) { files.push(...picked); renderComposer(); }
+      } catch { /* ctx.pickFiles says what went wrong */ }
+      filePick.value = '';
+    });
+
+    crow.append(attach, atBtn, input, sendBtn);
+    composer.append(fileTray, crow, filePick);
+    return composer;
+  }
+
+  composerHost.append(composer);
+
+  function autoGrow() {
+    input.style.setProperty('height', 'auto');
+    input.style.setProperty('height', Math.min(160, Math.max(24, input.scrollHeight)) + 'px');
+  }
+
+  function updateSendState() {
+    const empty = !input.value.trim() && files.length === 0;
+    sendBtn.disabled = empty;
+    sendBtn.classList.toggle('is-idle', empty);
+  }
+
+  function renderComposer() {
+    if (!room) return;
+    const seat = to ? (room.seats ?? []).find((s) => s.id === to) : null;
+    input.placeholder = L(ctx, 'hiveSayTo', { name: seat ? seatName(seat) : L(ctx, 'hiveEverybody') });
+    atBtn.textContent = seat ? '@' + seatName(seat) : '@';
+    atBtn.classList.toggle('has-seat', !!seat);
+
+    fileTray.textContent = '';
+    fileTray.hidden = files.length === 0;
+    files.forEach((file, index) => {
+      const chip = el('span', 'rm-file-chip');
+      chip.append(el('span', 'rm-file-name', file.name || 'file'));
+      const drop = el('button', 'rm-file-drop');
+      drop.type = 'button';
+      drop.setAttribute('aria-label', L(ctx, 'hiveFilesRemove', { name: file.name || 'file' }));
+      drop.textContent = '×';
+      drop.addEventListener('click', () => { files.splice(index, 1); renderComposer(); });
+      chip.append(drop);
+      fileTray.append(chip);
+    });
+
+    attach.hidden = fileLimit(model, room) == null;
+    updateSendState();
+  }
+
+  async function sendNow() {
+    if (!room) return;
+    const text = input.value.trim();
+    if (!text && files.length === 0) return;
+    const payload = { room: roomId, text: text || L(ctx, 'hiveFilesOnly') };
+    if (to) payload.to = to;
+    if (files.length) payload.files = files.map((f) => ({ name: f.name, mediaType: f.mediaType, data: f.data }));
+    try {
+      await ctx.call('room-say', payload);
+      input.value = '';
+      files = [];
+      autoGrow();
+      renderComposer();
+      input.focus();
+    } catch { /* ctx.call already showed the reason; keep what was typed */ }
+  }
+
+  // ---- asks (session asks, room question, held up) ----
+
+  function asksSessions() {
+    return (model?.cells ?? []).filter((c) => c.room === roomId && Array.isArray(c.asks) && c.asks.length > 0);
+  }
+
+  function renderAsksBlock() {
+    const sessions = asksSessions();
+    const sig = JSON.stringify(sessions.map((s) => [s.key ?? s.id, (s.asks ?? []).map((a) => [a.id, a.kind, a.title, a.text, a.free, (a.options ?? []).map((o) => [o.id, o.label, o.kind])])]));
+    if (sig === asksSig) return;
+    asksSig = sig;
+    asksHost.textContent = '';
+    asksHost.hidden = sessions.length === 0;
+    if (sessions.length) asksHost.append(renderAsks(ctx, sessions, { titled: false }));
+  }
+
+  function roomQuestionCard(task) {
+    const card = el('article', 'rm-ask rm-ask-question rm-room-question');
+    const seat = (room.seats ?? []).find((s) => s.id === task.who);
+    const top = el('div', 'rm-ask-head');
+    top.append(el('span', 'rm-glyph', (seatName(seat) || '?').slice(0, 1).toUpperCase()));
+    top.append(el('span', 'rm-ask-name', seatName(seat)));
+    top.append(el('span', 'rm-ask-why', L(ctx, 'hiveAskAsksYou')));
+    card.append(top);
+    card.append(el('div', 'rm-ask-title rm-ask-question-title', task.question || task.title || ''));
+    const options = Array.isArray(task.options) ? task.options : [];
+    if (options.length) {
+      const choices = el('div', 'rm-choices');
+      for (const option of options) {
+        const label = typeof option === 'string' ? option : (option?.label ?? String(option));
+        const chip = el('button', 'rm-choice');
+        chip.type = 'button';
+        chip.textContent = label;
+        chip.addEventListener('click', async () => { try { await ctx.call('room-answer', { room: roomId, task: task.id, text: label }); } catch {} });
+        choices.append(chip);
+      }
+      card.append(choices);
+    }
+    const row = el('div', 'rm-input-row');
+    const free = el('input', 'rm-input');
+    free.type = 'text';
+    free.placeholder = L(ctx, 'hiveAskOwnWords');
+    const send = el('button', 'rm-send-inline');
+    send.type = 'button';
+    send.append(icon('send', 14));
+    const submit = async () => {
+      const text = free.value.trim();
+      if (!text) return;
+      try { await ctx.call('room-answer', { room: roomId, task: task.id, text }); free.value = ''; } catch {}
+    };
+    send.addEventListener('click', submit);
+    free.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit(); } });
+    row.append(free, send);
+    card.append(row);
+    return card;
+  }
+
+  function renderWaits() {
+    if (!room) return;
+    const waiting = (model?.cells ?? []).filter((c) => c.room === roomId && c.waiting && c.task?.state !== 'need' && (c.asks?.length ?? 0) === 0);
+    const question = room.question ?? null;
+    const sig = JSON.stringify([waiting.map((c) => c.id), question?.id ?? null, question?.rev ?? null]);
+    if (sig === waitsSig) return;
+    waitsSig = sig;
+    waitsHost.textContent = '';
+    for (const cell of waiting) {
+      const btn = el('button', 'rm-held');
+      btn.type = 'button';
+      btn.append(el('span', 'rm-held-text', L(ctx, 'roomHeldUp', { agent: cell.name || '' })));
+      btn.append(el('span', 'rm-held-see', L(ctx, 'roomSee')));
+      btn.addEventListener('click', () => enterCell(cell.id));
+      waitsHost.append(btn);
+    }
+    if (question) waitsHost.append(roomQuestionCard(question));
+  }
+
+  // ---- update ----
+
+  function apply(nextModel) {
+    model = nextModel ?? {};
+    room = (model.rooms ?? []).find((r) => r.id === roomId) ?? null;
+    if (!room) {
+      body.hidden = true;
+      missing.hidden = false;
+      missing.textContent = TR(ctx, '这个群不在了', 'This room is gone');
+      header.textContent = '';
+      return;
+    }
+    body.hidden = false;
+    missing.hidden = true;
+    if (to && !(room.seats ?? []).some((s) => s.id === to)) to = null;
+    renderHeader();
+    renderComposer();
+    talk.update(model);
+    dock.update(model);
+    board.update(model);
+    renderAsksBlock();
+    renderWaits();
+    if (modalBoard) modalBoard.update(model);
+  }
+
+  renderHeader();
+  apply(ctx.model ?? null);
+
+  return {
+    update(nextModel) { apply(nextModel); },
+    destroy() {
+      try { talk.destroy(); dock.destroy(); board.destroy(); } catch { /* noop */ }
+      root.textContent = '';
+    },
+  };
+}
+
+export default mountRoom;

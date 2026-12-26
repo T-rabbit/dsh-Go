@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "hive-peers": {
+      "command": "/usr/local/bin/node",
+      "args": [
+        "/root/.gemini/config/hive-peers/agy-peers-mcp.js",
+        "/root/.gemini/config/hive-peers/token.json"
+      ]
+    }
+  }
+}

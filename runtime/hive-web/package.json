@@ -1,0 +1,17 @@
+{
+  "name": "dsh-go-hive-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone web backend for the DSH Go Agent Hive",
+  "type": "module",
+  "bin": {
+    "dsh-go-hive-web": "bin/hive-web.js"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  }
+}

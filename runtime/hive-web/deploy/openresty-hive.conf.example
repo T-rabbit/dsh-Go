@@ -1,0 +1,39 @@
+# OpenResty (.28) → hive-web (:5095) 参考配置
+# 模板，阶段 2 不安装。放入 .28 的 conf.d/ 后 reload 即可。
+# 关键：Host 必须是 hive.cucc.734000.xyz:2083（与 HIVE_WEB_ALLOWED_ORIGINS 精确一致）；
+#       X-Forwarded-For 只供日志，hive-web 绝不用它判权（.28 是 trusted proxy，强制 Token/Cookie）。
+
+map $http_upgrade $hive_connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+upstream hive_web {
+    server 192.168.8.31:5095;
+    keepalive 8;
+}
+
+server {
+    listen 2083 ssl;
+    listen [::]:2083 ssl;
+    server_name hive.cucc.734000.xyz;
+
+    ssl_certificate     /path/to/fullchain.pem;
+    ssl_certificate_key /path/to/privkey.pem;
+
+    client_max_body_size 8m;
+
+    location / {
+        proxy_pass http://hive_web;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $hive_connection_upgrade;
+        proxy_set_header Host $http_host;                  # 保留 :2083，host 白名单需要它
+        proxy_set_header X-Real-IP $remote_addr;           # 仅日志
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for; # 仅日志，不作鉴权
+        proxy_set_header X-Forwarded-Proto https;          # 仅可信代理下用于 Secure Cookie 提示
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_buffering off;
+    }
+}
