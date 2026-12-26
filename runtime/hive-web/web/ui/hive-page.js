@@ -47,7 +47,9 @@ export function mountHive(root, ctx) {
   const right = el('div', 'hv-col hv-col--right');
 
   const title = el('h1', 'hv-title', tx(ctx, 'hiveTitle'));
+  title.hidden = true;
   const counts = el('div', 'hv-counts');
+  counts.hidden = true; // app-bar already shows "N 台设备 · M 个 Agent" and its + button
   const newButton = el('button', 'hv-new');
   newButton.type = 'button';
   newButton.setAttribute('aria-label', tx(ctx, 'hiveNewRoom'));

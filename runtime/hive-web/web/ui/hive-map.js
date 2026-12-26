@@ -6,6 +6,7 @@
 // 在忙的旋转环是 CSS 动画（reduced-motion 关掉），其余全部静止绘制。
 
 import { el, icon } from '../lib/dom.js';
+import { agentIcon, userIcon, avatarFor, agentSlug } from '../lib/brand.js';
 import { tx, listOf } from './hive-news.js';
 import { hiveLevelOf } from './hive-live.js';
 
@@ -844,8 +845,10 @@ export function createHiveMap(ctx, handlers = {}) {
     const cells = listOf(state.model.cells);
     if (!devices.length) { layout = null; layoutKey = ''; nests = []; return null; }
     if (w === 0) measure();
+    const youCell = cells.find((cell) => cell.isYou);
     const lists = devices.map((_, index) => {
       const ids = cells.filter((cell) => cellDeviceIndex(cell) === index).map((cell) => cell.id);
+      if (index === 0 && youCell) ids.unshift(youCell.id);
       return ids.length ? ids.slice(0, HIVE_MOST_CELLS) : [hiveEmptyCell(index)];
     });
     const key = `${w}x${h}|${state.roomy ? 1 : 0}|${lists.map((ids) => ids.join(',')).join(';')}`;
@@ -913,7 +916,10 @@ export function createHiveMap(ctx, handlers = {}) {
       if (state.picked === cell.id) button.classList.add('hv-cell--picked');
       if (company && !company.has(cell.id)) button.classList.add('hv-cell--dim');
 
-      button.append(el('span', 'hv-cell__glyph', cell.isYou ? '你' : String(cell.name ?? '').trim().slice(0, 1)));
+      const glyph = el('span', 'hv-cell__glyph');
+      const agentId = cell.agent ?? cell.id ?? cell.name;
+      glyph.append(avatarFor(agentId, !!cell.isYou, Math.max(24, Math.round(r * 0.62))));
+      button.append(glyph);
       const note = r >= 33 ? cellNoteText(ctx, cell) : null;
       if (note) button.append(el('span', 'hv-cell__note', note));
       if (cell.waiting) button.append(el('span', 'hv-cell__q', '?'));
@@ -950,7 +956,7 @@ export function createHiveMap(ctx, handlers = {}) {
       if (!name || !device) continue;
       const button = el('button', 'hv-devname');
       button.type = 'button';
-      button.textContent = device.name ?? deviceKey(device) ?? '';
+      button.append(icon('laptop', 14), el('span', 'hv-devname__text', device.name ?? deviceKey(device) ?? ''));
       button.style.setProperty('left', `${(name.at.x - (name.room * (1 - name.lean)) / 2).toFixed(1)}px`);
       button.style.setProperty('top', `${(name.at.y - 18 + layout.radius * 0.06).toFixed(1)}px`);
       button.style.setProperty('width', `${name.room.toFixed(1)}px`);

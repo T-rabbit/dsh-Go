@@ -4,6 +4,7 @@
 
 import { el, icon } from '../lib/dom.js';
 import { t as l10nText } from '../lib/state/l10n.js';
+import { avatarFor } from '../lib/brand.js';
 
 /** 文案：优先 ctx.t(key, params)，退化到共享词典，再退化到 key 本身。 */
 export function tx(ctx, key, params = {}) {
@@ -107,8 +108,7 @@ function roomOf(model, id) {
 function glyph(cell) {
   const node = el('span', 'hv-glyph');
   node.setAttribute('aria-hidden', 'true');
-  const name = String(cell && cell.name ? cell.name : '?').trim();
-  node.textContent = name ? name.slice(0, 1) : '?';
+  node.append(avatarFor(cell?.agent ?? cell?.id ?? cell?.name, !!cell?.isYou, 20));
   if (cell && cell.isYou) node.classList.add('hv-glyph--you');
   return node;
 }

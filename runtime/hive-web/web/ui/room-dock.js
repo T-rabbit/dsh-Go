@@ -5,6 +5,7 @@ import { el, icon } from '../lib/dom.js';
 import { renderLive } from './hive-live.js';
 import { createRoomBoard } from './room-board.js';
 import * as hiveModel from '../lib/state/hive-model.js';
+import { agentIcon } from '../lib/brand.js';
 
 const L = (ctx, key, params) => (typeof ctx.t === 'function' ? ctx.t(key, params ?? {}) : key);
 const nowOf = (model) => model.now ?? Date.now();
@@ -31,8 +32,8 @@ function seatName(seat) {
   return seat?.name || seat?.label || seat?.agent || seat?.id || '';
 }
 
-function stillMinutes(still) {
-  return Math.max(1, Math.round(still / 60000));
+function stillMinutes(still, now = Date.now()) {
+  return Math.max(1, Math.round((now - still) / 60000));
 }
 
 /** `still` is a "last heard" epoch; 0/NaN/absent means no still signal (not the 1970 epoch). */
@@ -82,7 +83,7 @@ export function createRoomDock(ctx, roomId, options = {}) {
     else if (stuck) words = L(ctx, 'roomStuck', { task: stuck.title });
     else if (silent) words = L(ctx, 'hiveStillWho', {
       agent: seatName((room.seats ?? []).find((s) => s.id === silent.who)),
-      minutes: stillMinutes(stillOf(cellOfSeat(model, room, (room.seats ?? []).find((s) => s.id === silent.who) ?? {})) ?? 0),
+      minutes: stillMinutes(stillOf(cellOfSeat(model, room, (room.seats ?? []).find((s) => s.id === silent.who) ?? {})) ?? 0, nowOf(model)),
     });
     else if (room.question) words = L(ctx, 'roomSideTasks');
     else words = `${done}/${tasks.length} · ${L(ctx, 'roomBoard')}`;
@@ -109,11 +110,12 @@ export function createRoomDock(ctx, roomId, options = {}) {
     const words = lead.waiting
       ? L(ctx, 'hiveWaitsForYou')
       : leadStill !== null
-        ? L(ctx, 'hiveStill', { minutes: stillMinutes(leadStill) })
+        ? L(ctx, 'hiveStill', { minutes: stillMinutes(leadStill, nowOf(model)) })
         : (lead.doing?.title || lead.doing?.name || L(ctx, 'roomLiveThinking'));
     const card = el('section', 'rm-dock-card' + (isFront ? ' rm-dock-front' : ' rm-dock-behind'));
     card.dataset.card = 'live';
-    const glyph = el('span', 'rm-dock-glyph', (lead.name || '?').slice(0, 1).toUpperCase());
+    const glyph = el('span', 'rm-dock-glyph');
+    glyph.append(agentIcon(lead.agent || lead.id, 20));
     glyph.dataset.agent = lead.agent || '';
     card.append(glyph);
     card.append(el('span', 'rm-dock-title', lead.name || ''));

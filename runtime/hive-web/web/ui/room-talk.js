@@ -2,6 +2,7 @@
 // person is there; read further up, it stays put and the key below counts what came since.
 import { el, icon } from '../lib/dom.js';
 import { markdown, headlineOf, plainOf } from './markdown.js';
+import { avatarFor } from '../lib/brand.js';
 
 const YOU = 'you';
 const WHILE = 8 * 60_000;
@@ -152,9 +153,9 @@ function timedAt(before, entry) {
 }
 
 /** The faces a cell signs with: its agent's first mark. */
-function glyph(agent, name) {
-  const letter = (name || agent || '?').trim().slice(0, 1).toUpperCase();
-  const node = el('span', 'rm-glyph', letter || '?');
+function glyph(agent, name, isYou = false) {
+  const node = el('span', 'rm-glyph');
+  node.append(avatarFor(agent, isYou, 22));
   node.dataset.agent = agent || '';
   return node;
 }
@@ -229,6 +230,8 @@ export function createRoomTalk(ctx, roomId, options = {}) {
       const target = fromOf(event);
       if (target && target !== YOU) wrapEl.addEventListener('click', () => onEnter(target));
     }
+    const whoSeat = seatOfCell(room, fromOf(event));
+    wrapEl.append(el('span', 'rm-who-face', avatarFor(whoSeat?.agent ?? fromOf(event), false, 20)));
     wrapEl.append(el('span', 'rm-who-sp', line));
     const about = [];
     const seat = seatOfCell(room, fromOf(event));
@@ -243,7 +246,7 @@ export function createRoomTalk(ctx, roomId, options = {}) {
 
   function quoteLine(quote) {
     const line = el('div', 'rm-quote');
-    line.append(glyph(seatOfCell(room, fromOf(quote))?.agent ?? '', nameCell(fromOf(quote))));
+    line.append(glyph(seatOfCell(room, fromOf(quote))?.agent ?? '', nameCell(fromOf(quote)), fromOf(quote) === YOU));
     line.append(el('span', 'rm-quote-text', headlineOf(textOf(quote))));
     return line;
   }
@@ -270,23 +273,30 @@ export function createRoomTalk(ctx, roomId, options = {}) {
 
   function bodyText(event, entryId, long) {
     const text = textOf(event).trim();
-    if (!long) return markdown(text);
-    const open = expanded.has(entryId);
+    const norm = text.replace(/\r\n?/g, '\n');
+    const br = norm.indexOf('\n');
+    const head = (br >= 0 ? norm.slice(0, br) : norm).trim();
+    const rest = br >= 0 ? norm.slice(br + 1).trim() : '';
     const box = el('div', 'rm-text-body');
-    if (!open) {
-      const preview = el('p', 'rm-plain', plainOf(text));
-      box.append(preview);
-    } else {
-      box.append(markdown(text));
+    const lead = el('div', 'rm-lead');
+    lead.append(markdown(head));
+    box.append(lead);
+    if (rest) {
+      if (!long || expanded.has(entryId)) box.append(el('div', 'rm-rest', markdown(rest)));
+      else box.append(el('p', 'rm-plain rm-rest', plainOf(rest)));
     }
-    const toggle = el('button', 'rm-expand-toggle');
-    toggle.type = 'button';
-    toggle.textContent = open ? L(ctx, 'roomLess') : L(ctx, 'roomWhole', { count: text.length });
-    toggle.addEventListener('click', () => {
-      if (expanded.has(entryId)) expanded.delete(entryId); else expanded.add(entryId);
-      render();
-    });
-    box.append(toggle);
+    if (long) {
+      const open = expanded.has(entryId);
+      const toggle = el('button', 'rm-expand-toggle');
+      toggle.type = 'button';
+      toggle.textContent = open ? L(ctx, 'roomLess') : L(ctx, 'roomWhole', { count: text.length });
+      toggle.append(icon('chevron', 14));
+      toggle.addEventListener('click', () => {
+        if (expanded.has(entryId)) expanded.delete(entryId); else expanded.add(entryId);
+        render();
+      });
+      box.append(toggle);
+    }
     return box;
   }
 
@@ -300,14 +310,13 @@ export function createRoomTalk(ctx, roomId, options = {}) {
 
     if (mine) {
       const holder = el('div', 'rm-mine-holder');
-      if (!allOf(event) && toOf(event).length === 1) {
-        const seat = seatOfCell(room, toOf(event)[0]);
-        if (seat) {
-          const badge = el('span', 'rm-to-badge', '@' + (seat.name || seat.label || seat.agent));
-          holder.append(badge);
-        }
-      }
+      const target = !allOf(event) && toOf(event).length === 1 ? seatOfCell(room, toOf(event)[0]) : null;
       const block = el('div', 'rm-mine-block');
+      if (target) {
+        const badge = el('span', 'rm-to-badge rm-to-chip');
+        badge.append(avatarFor(target.agent || target.id, false, 16), el('span', 'rm-to-chip-name', '@' + (target.name || target.label || target.agent)));
+        block.append(badge);
+      }
       block.append(markdown(textOf(event).trim()));
       holder.append(block);
       row.append(holder);
@@ -402,7 +411,7 @@ export function createRoomTalk(ctx, roomId, options = {}) {
     const row = el('div', 'rm-entry rm-note');
     row.dataset.id = entry.id;
     row.style.setProperty('margin-top', '12px');
-    row.append(glyph(seatOfCell(room, fromOf(event))?.agent ?? '', nameCell(fromOf(event))));
+    row.append(glyph(seatOfCell(room, fromOf(event))?.agent ?? '', nameCell(fromOf(event)), fromOf(event) === YOU));
     row.append(el('span', 'rm-note-text' + (kind === 'trouble' ? ' rm-note-trouble' : kind === 'need' ? ' rm-note-need' : ''),
       `${nameCell(fromOf(event))} ${text}`));
     return row;

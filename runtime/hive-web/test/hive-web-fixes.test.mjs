@@ -75,9 +75,9 @@ test('epoch-0 still is ignored everywhere a still timestamp is read', () => {
   assert.equal(stillOf({ still: 1700000000000 }), 1700000000000);
 });
 
-test('mobile room header hides the duplicated title block and the composer textarea has no global min-height', () => {
+test('mobile room header keeps the single-layer room-name capsule and the composer textarea has no global min-height', () => {
   const css = read('../web/styles/room.css');
-  assert.match(css, /@media \(max-width: 639px\) \{[\s\S]*?\.rm-header \.rm-head-main \{ display: none; \}/);
+  assert.doesNotMatch(css, /\.rm-header \.rm-head-main \{ display: none; \}/);
   assert.match(css, /\.rm-composer-input \{[^}]*min-height: 0;/);
 });
 

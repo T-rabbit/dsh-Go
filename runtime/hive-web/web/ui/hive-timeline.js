@@ -119,8 +119,8 @@ export function createTimeline(ctx, handlers = {}) {
       const count = counts[i];
       const off = i + 0.5 - part * TIMELINE_BARS;
       const up = 1 + 0.55 * near * Math.exp((-(off * off)) / 9);
-      const tall = count === 0 ? wide * 0.72 : Math.max(wide, (5 + (count / most) * room) * up);
-      bar.style.setProperty('height', `${tall.toFixed(2)}px`);
+      // A quiet row of dots, not a histogram: every bucket is the same tiny dot.
+      bar.style.setProperty('height', `${count === 0 ? 3 : 4}px`);
       slot.classList.toggle('hv-tl__slot--zero', count === 0);
       slot.classList.toggle('hv-tl__slot--ahead', near > 0.01 && off > 0);
       slot.dataset.count = String(count);

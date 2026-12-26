@@ -27,11 +27,13 @@ test('SPA shell and assets load before auth; API and proxy do not; deep links fa
   t.after(() => server.close());
   const host = 'hive.cucc.734000.xyz:2083';
 
-  for (const path of ['/', '/main.js', '/styles/tokens.css', '/ui/hive-page.js', '/lib/state/channel.js', '/room/some-id', '/session/dsh%2Fabc', '/login', '/favicon.svg']) {
+  for (const path of ['/', '/main.js', '/styles/tokens.css', '/ui/hive-page.js', '/lib/state/channel.js', '/lib/brand.js', '/assets/agents/dsh.png', '/assets/user.svg', '/room/some-id', '/session/dsh%2Fabc', '/login', '/favicon.svg']) {
     const response = await get(server.url + path, { host });
     assert.equal(response.status, 200, `unauthenticated static ${path}`);
     assert.equal(response.headers['x-content-type-options'], 'nosniff');
   }
+  assert.match((await get(server.url + '/assets/agents/dsh.png', { host })).headers['content-type'], /image\/png/);
+  assert.match((await get(server.url + '/assets/user.svg', { host })).headers['content-type'], /image\/svg\+xml/);
   const page = await get(server.url + '/room/some-id', { host });
   assert.match(page.text, /<script type="module" src="\/main\.js">/);
 

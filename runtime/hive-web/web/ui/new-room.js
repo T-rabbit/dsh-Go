@@ -1,5 +1,6 @@
 import { el, button } from '../lib/dom.js';
 import { L, TR, agentName } from './room-chronicle.js';
+import { agentIcon } from '../lib/brand.js';
 
 const MAX = 16;
 const modeDefault = (agent) => agent === 'codex' ? 'auto' : 'default';
@@ -61,7 +62,7 @@ export function openNew(ctx, roomId) {
       const check = el('input');
       check.type = 'checkbox'; check.id = id; check.name = 'hive-new-agent'; check.value = key; check.checked = count > 0;
       check.addEventListener('change', () => { if (check.checked) picked.set(key, Math.max(1, count)); else picked.delete(key); paintChoices(); paintFirst(); });
-      const name = el('span', '', labelOf(agent));
+      const name = el('span', 'hw-new-name', agentIcon(agent.id, 22), labelOf(agent));
       const nameLabel = el('label', '', name);
       nameLabel.htmlFor = id;
       const plus = button('＋', () => { if (([...picked.values()].reduce((a, b) => a + b, 0)) < MAX) picked.set(key, count + 1); paintChoices(); paintFirst(); }, 'icon-btn');

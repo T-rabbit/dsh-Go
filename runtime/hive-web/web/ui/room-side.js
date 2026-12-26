@@ -1,5 +1,6 @@
 import { el, button, icon } from '../lib/dom.js';
 import { renderDigest, renderChronicle, seatName, L, TR, agentName } from './room-chronicle.js';
+import { avatarFor } from '../lib/brand.js';
 
 function roomOf(ctx, id) {
   return (ctx?.model?.rooms ?? []).find((room) => room.id === id) ?? null;
@@ -30,7 +31,7 @@ export function openSide(ctx, roomId, onRecipient) {
     const members = el('div', 'hw-members');
     for (const seat of room.seats ?? []) {
       const name = seatName(seat); const row = el('div', 'hw-member-row');
-      const main = button(el('span', 'hw-member-name', name), () => {
+      const main = button(el('span', 'hw-member-name', avatarFor(seat.agent, false, 20), name), () => {
         if (seat.session?.key || seat.key) ctx.go('session', seat.session?.key ?? seat.key);
         else if (ctx.openSeat) ctx.openSeat(roomId, seat.id);
       }, 'hw-member-main');

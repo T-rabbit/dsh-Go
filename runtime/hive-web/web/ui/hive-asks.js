@@ -2,6 +2,7 @@
 // always allow, deny with a reason) and a question card (its choices plus words of their own).
 // renderAsks(ctx, sessions) builds the block for the asks of the given sessions.
 import { el, icon } from '../lib/dom.js';
+import { avatarFor } from '../lib/brand.js';
 
 const L = (ctx, key, params) => (typeof ctx.t === 'function' ? ctx.t(key, params ?? {}) : key);
 
@@ -101,7 +102,7 @@ export function renderAsks(ctx, sessions, opts = {}) {
     card.dataset.ask = ask.id;
 
     const top = el('div', 'rm-ask-head');
-    top.append(el('span', 'rm-glyph', (item.name || '?').slice(0, 1).toUpperCase()));
+    top.append(el('span', 'rm-glyph', avatarFor(item.agent, false, 22)));
     top.append(el('span', 'rm-ask-name', item.name || ''));
     top.append(el('span', 'rm-ask-why', L(ctx, 'hiveAskWantsLeave')));
     if (item.where) top.append(el('span', 'rm-ask-where', item.where));
@@ -205,7 +206,7 @@ export function renderAsks(ctx, sessions, opts = {}) {
     const card = el('article', 'rm-ask rm-ask-question');
     card.dataset.ask = ask.id;
     const top = el('div', 'rm-ask-head');
-    top.append(el('span', 'rm-glyph', (item.name || '?').slice(0, 1).toUpperCase()));
+    top.append(el('span', 'rm-glyph', avatarFor(item.agent, false, 22)));
     top.append(el('span', 'rm-ask-name', item.name || ''));
     top.append(el('span', 'rm-ask-why', L(ctx, 'hiveAskAsksYou')));
     if (item.where) top.append(el('span', 'rm-ask-where', item.where));

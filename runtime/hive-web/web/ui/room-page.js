@@ -5,6 +5,8 @@ import { createRoomTalk } from './room-talk.js';
 import { createRoomDock } from './room-dock.js';
 import { createRoomBoard } from './room-board.js';
 import { renderAsks } from './hive-asks.js';
+import { agentIcon, avatarFor } from '../lib/brand.js';
+import { bindDial } from './hive-dial.js';
 
 const L = (ctx, key, params) => (typeof ctx.t === 'function' ? ctx.t(key, params ?? {}) : key);
 const TR = (ctx, zh, en) => (typeof ctx.tr === 'function' ? ctx.tr(zh, en) : (ctx.lang === 'en' ? en : zh));
@@ -33,6 +35,7 @@ export function mountRoom(root, ctx, roomId) {
   let asksSig = '';
   let waitsSig = '';
   let modalBoard = null;
+  let unbindDial = null;
 
   const page = el('div', 'rm-page');
   const header = el('header', 'rm-header');
@@ -98,6 +101,7 @@ export function mountRoom(root, ctx, roomId) {
 
   function renderHeader() {
     header.textContent = '';
+    unbindDial?.(); unbindDial = null;
     const back = el('button', 'icon-btn rm-head-back');
     back.type = 'button';
     back.setAttribute('aria-label', TR(ctx, '返回', 'Back'));
@@ -114,47 +118,24 @@ export function mountRoom(root, ctx, roomId) {
 
     const line = el('div', 'rm-head-line');
     line.append(el('span', 'rm-head-title', room.title || room.id || ''));
-    const total = (room.tasks ?? []).length;
-    if (total) line.append(el('span', 'rm-head-progress', `${room.done ?? 0}/${total}`));
     main.append(line);
 
     const sub = el('div', 'rm-head-sub');
     sub.append(el('span', 'rm-head-count', spread
       ? L(ctx, 'hiveCountsQuiet', { devices: new Set(seats.map((s) => s.node)).size, agents: seats.length })
       : L(ctx, 'roomMembers', { agents: seats.length })));
-    if (room.cwd) sub.append(el('span', 'rm-head-cwd', room.cwd));
     main.append(sub);
     header.append(main);
 
-    if (total) header.append(segments());
-
-    const recipient = el('button', 'rm-head-to');
-    recipient.type = 'button';
-    const seat = to ? seats.find((s) => s.id === to) : null;
-    recipient.textContent = seat ? '@' + seatName(seat) : L(ctx, 'hiveEverybody');
-    recipient.setAttribute('aria-label', TR(ctx, '对谁说', 'Who to tell'));
-    recipient.addEventListener('click', () => pickRecipient());
-    header.append(recipient);
-
-    const members = el('button', 'icon-btn rm-head-members');
+    const members = el('button', 'rm-head-members');
     members.type = 'button';
     members.setAttribute('aria-label', L(ctx, 'roomMembersTitle'));
-    members.append(icon('users', 20));
-    members.addEventListener('click', () => pickRecipient());
+    for (const seat of seats) members.append(agentIcon(seat.agent || seat.id, 22));
+    members.addEventListener('click', () => typeof ctx.openSide === 'function' ? ctx.openSide(roomId) : pickRecipient());
     header.append(members);
-
-    const style = el('button', 'rm-head-style');
-    style.type = 'button';
-    style.textContent = ctx.style === 'bubbles' ? TR(ctx, '气泡', 'Bubbles') : TR(ctx, '分页', 'Page');
-    style.setAttribute('aria-label', TR(ctx, '切换聊天样式', 'Switch chat style'));
-    style.addEventListener('click', toggleStyle);
-    header.append(style);
-
-    const boardBtn = el('button', 'rm-head-board');
-    boardBtn.type = 'button';
-    boardBtn.textContent = L(ctx, 'roomBoard');
-    boardBtn.addEventListener('click', openBoard);
-    header.append(boardBtn);
+    unbindDial = bindDial(members, ctx, () => seats, (seatId) => {
+      to = seatId || null; renderHeader(); renderComposer(); input.focus();
+    });
   }
 
   function segments() {
@@ -183,14 +164,17 @@ export function mountRoom(root, ctx, roomId) {
 
   function buildComposer() {
     attach.type = 'button';
-    attach.append(icon('paperclip', 18));
+    attach.append(icon('plus', 18));
     attach.setAttribute('aria-label', L(ctx, 'hiveFilesAdd'));
     attach.addEventListener('click', () => filePick.click());
 
     atBtn.type = 'button';
     atBtn.textContent = '@';
     atBtn.setAttribute('aria-label', TR(ctx, '选择对谁说', 'Choose who to tell'));
-    atBtn.addEventListener('click', pickRecipient);
+    atBtn.addEventListener('click', () => {
+      if (to) { to = null; renderHeader(); renderComposer(); input.focus(); return; }
+      pickRecipient();
+    });
 
     input.rows = 1;
     input.addEventListener('input', () => {
@@ -223,6 +207,7 @@ export function mountRoom(root, ctx, roomId) {
   }
 
   composerHost.append(composer);
+  buildComposer();
 
   function autoGrow() {
     input.style.setProperty('height', 'auto');
@@ -239,8 +224,9 @@ export function mountRoom(root, ctx, roomId) {
     if (!room) return;
     const seat = to ? (room.seats ?? []).find((s) => s.id === to) : null;
     input.placeholder = L(ctx, 'hiveSayTo', { name: seat ? seatName(seat) : L(ctx, 'hiveEverybody') });
-    atBtn.textContent = seat ? '@' + seatName(seat) : '@';
+    atBtn.textContent = seat ? '@' + seatName(seat) + ' ×' : '@';
     atBtn.classList.toggle('has-seat', !!seat);
+    atBtn.hidden = !seat;
 
     fileTray.textContent = '';
     fileTray.hidden = files.length === 0;
@@ -256,7 +242,7 @@ export function mountRoom(root, ctx, roomId) {
       fileTray.append(chip);
     });
 
-    attach.hidden = fileLimit(model, room) == null;
+    attach.hidden = false; // the floating capsule always shows its round + key
     updateSendState();
   }
 
@@ -297,7 +283,7 @@ export function mountRoom(root, ctx, roomId) {
     const card = el('article', 'rm-ask rm-ask-question rm-room-question');
     const seat = (room.seats ?? []).find((s) => s.id === task.who);
     const top = el('div', 'rm-ask-head');
-    top.append(el('span', 'rm-glyph', (seatName(seat) || '?').slice(0, 1).toUpperCase()));
+    top.append(el('span', 'rm-glyph', avatarFor(seat?.agent ?? '', false, 22)));
     top.append(el('span', 'rm-ask-name', seatName(seat)));
     top.append(el('span', 'rm-ask-why', L(ctx, 'hiveAskAsksYou')));
     card.append(top);

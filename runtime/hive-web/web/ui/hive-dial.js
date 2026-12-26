@@ -1,4 +1,5 @@
 import { el, icon } from '../lib/dom.js';
+import { agentIcon } from '../lib/brand.js';
 
 const HOLD = 180;
 const ANGLE_FROM = 6 * Math.PI / 180;
@@ -14,7 +15,7 @@ export function bindDial(button, ctx, getSeats, onSelect) {
     if (layer) return;
     layer = el('div', 'hw-dial');
     const list = seats(); const count = Math.max(1, list.length); const radius = Math.max(92, (count - 1) * 52 / Math.max(0.01, ANGLE_TO - ANGLE_FROM));
-    list.forEach((seat, index) => { const angle = count === 1 ? (ANGLE_FROM + ANGLE_TO) / 2 : ANGLE_FROM + (ANGLE_TO - ANGLE_FROM) * index / (count - 1); const item = el('button', 'hw-dial-item', seat.name || seat.label || seat.agent || seat.id || '?'); item.type = 'button'; item.style.setProperty('--dial-x', `${-Math.cos(angle) * radius}px`); item.style.setProperty('--dial-y', `${Math.sin(angle) * radius}px`); item.addEventListener('mouseenter', () => { selected = index; }); item.addEventListener('click', () => { onSelect?.(seat.id); close(); }); layer.append(item); });
+    list.forEach((seat, index) => { const angle = count === 1 ? (ANGLE_FROM + ANGLE_TO) / 2 : ANGLE_FROM + (ANGLE_TO - ANGLE_FROM) * index / (count - 1); const item = el('button', 'hw-dial-item'); item.type = 'button'; item.title = seat.name || seat.label || seat.agent || seat.id || ''; item.append(agentIcon(seat.agent || seat.id, 30)); item.style.setProperty('--dial-x', `${-Math.cos(angle) * radius}px`); item.style.setProperty('--dial-y', `${Math.sin(angle) * radius}px`); item.addEventListener('mouseenter', () => { selected = index; }); item.addEventListener('click', () => { onSelect?.(seat.id); close(); }); layer.append(item); });
     document.body.append(layer);
   };
   const hit = (event) => {

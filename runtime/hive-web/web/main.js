@@ -165,22 +165,21 @@ function ensureFeeds(host) {
 
 const shell = el('div', 'app-shell');
 const bar = el('header', 'app-bar');
-const backBtn = el('button', 'app-back');
-backBtn.type = 'button'; backBtn.setAttribute('aria-label', '返回');
-backBtn.append(icon('back', 20));
+const menuBtn = el('button', 'app-circle app-menu-btn');
+menuBtn.type = 'button'; menuBtn.setAttribute('aria-label', '菜单');
+menuBtn.append(icon('menu', 20));
 const titles = el('div', 'app-title-wrap');
 const titleEl = el('div', 'app-title', '');
 const subEl = el('div', 'app-sub', '');
 titles.append(titleEl, subEl);
-const actions = el('div', 'app-actions');
+const plusBtn = el('button', 'app-circle app-plus-btn');
+plusBtn.type = 'button'; plusBtn.setAttribute('aria-label', '开新群');
+plusBtn.append(icon('plus', 22));
 const conn = el('span', 'app-conn');
 const connDot = el('i', 'dot'); connDot.setAttribute('aria-hidden', 'true');
 const connText = el('span', '');
 conn.append(connDot, connText);
-const langBtn = el('button', 'app-icon app-language'); langBtn.type = 'button';
-const themeBtn = el('button', 'app-icon'); themeBtn.type = 'button';
-actions.append(conn, langBtn, themeBtn);
-bar.append(backBtn, titles, actions);
+bar.append(menuBtn, titles, plusBtn);
 const viewHost = el('main', 'app-view');
 shell.append(bar, viewHost);
 app.replaceChildren(shell);
@@ -221,19 +220,12 @@ function go(to, id) {
 function updateTheme() {
   if (theme === 'auto') document.documentElement.removeAttribute('data-theme');
   else document.documentElement.dataset.theme = theme;
-  themeBtn.replaceChildren(icon(theme === 'dark' ? 'moon' : 'sun', 20));
-  themeBtn.setAttribute('aria-label', ctx.tr('切换主题', 'Toggle theme'));
 }
 
 function updateTop() {
   document.documentElement.lang = ctx.lang === 'en' ? 'en' : 'zh-CN';
-  langBtn.textContent = ctx.lang === 'zh' ? 'EN' : '中';
-  langBtn.setAttribute('aria-label', ctx.tr('切换语言', 'Switch language'));
-  themeBtn.setAttribute('aria-label', ctx.tr('切换主题', 'Toggle theme'));
-  themeBtn.replaceChildren(icon(theme === 'dark' ? 'moon' : 'sun', 20));
-  backBtn.setAttribute('aria-label', ctx.tr('返回', 'Back'));
+  shell.dataset.route = currentRoute?.name || 'hive';
   setConn(conn.dataset.status || 'offline');
-  backBtn.hidden = currentRoute?.name === 'hive' || currentRoute === null;
   const m = ctx.model;
   if (currentRoute?.name === 'room') {
     const room = m.room?.(currentRoute.id);
@@ -244,21 +236,42 @@ function updateTop() {
     titleEl.textContent = s?.title || s?.name || currentRoute.key;
     subEl.textContent = s?.label || '';
   } else {
+    const devices = (m.devices ?? []).length;
+    const agents = (m.agents ?? []).length || Math.max(0, (m.cells ?? []).length - 1);
     titleEl.textContent = ctx.t('hiveTitle');
-    subEl.textContent = ctx.t('hiveSubtitle');
+    subEl.textContent = ctx.t('hiveCountsQuiet', { devices, agents });
   }
+  document.title = `${titleEl.textContent || '蜂巢'} · DSH Go 蜂巢`;
 }
 
-backBtn.addEventListener('click', () => ctx.back());
-langBtn.addEventListener('click', () => {
-  lang = lang === 'zh' ? 'en' : 'zh';
-  ctx.lang = lang; writeFront({ lang });
-  rerender();
-});
-themeBtn.addEventListener('click', () => {
-  theme = nextTheme(theme, Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches));
-  writeFront({ theme }); updateTheme();
-});
+function menuRow(label, value, onClick) {
+  const row = el('button', 'app-menu-row');
+  row.type = 'button';
+  row.append(el('span', '', label), el('span', 'app-menu-hint', value));
+  if (typeof onClick === 'function') row.addEventListener('click', onClick);
+  return row;
+}
+
+function openMenu() {
+  const box = el('div', 'app-menu');
+  box.append(el('h2', '', ctx.tr('菜单', 'Menu')));
+  let close;
+  const themeName = theme === 'auto' ? ctx.tr('跟随系统', 'Auto') : theme === 'dark' ? ctx.tr('深色', 'Dark') : ctx.tr('浅色', 'Light');
+  box.append(menuRow(ctx.tr('主题', 'Theme'), themeName, () => {
+    theme = nextTheme(theme, Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches));
+    writeFront({ theme }); updateTheme(); close?.();
+  }));
+  box.append(menuRow(ctx.tr('语言', 'Language'), ctx.lang === 'zh' ? '中文' : 'English', () => {
+    lang = lang === 'zh' ? 'en' : 'zh'; ctx.lang = lang; writeFront({ lang }); close?.(); rerender();
+  }));
+  const statusRow = el('div', 'app-menu-row', el('span', '', ctx.tr('连接', 'Connection')), conn);
+  box.append(statusRow);
+  close = openModal(box, 'app-menu-modal');
+  return close;
+}
+
+menuBtn.addEventListener('click', openMenu);
+plusBtn.addEventListener('click', () => ctx.openNew && ctx.openNew());
 window.addEventListener('hashchange', rerender);
 
 function setConn(status) {

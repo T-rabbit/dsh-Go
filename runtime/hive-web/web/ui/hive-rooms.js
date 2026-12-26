@@ -3,6 +3,7 @@
 // 以及群里的问句。规则照 hive_rooms.dart / hive_bits.dart 的 roomStatus。
 
 import { el, icon } from '../lib/dom.js';
+import { avatarFor } from '../lib/brand.js';
 import { tx, ago, headlineOf, listOf } from './hive-news.js';
 
 export function seatName(seat) {
@@ -95,8 +96,7 @@ function nowText(ctx, cell, now) {
 function glyphFor(seat) {
   const node = el('span', 'hv-glyph hv-glyph--seat');
   node.setAttribute('aria-hidden', 'true');
-  const name = seatName(seat).trim();
-  node.textContent = name ? name.slice(0, 1) : '?';
+  node.append(avatarFor(seat?.agent ?? seat?.id ?? seatName(seat), !!seat?.isYou, 18));
   return node;
 }
 

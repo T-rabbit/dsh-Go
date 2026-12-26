@@ -19,7 +19,7 @@ const WORDS = { 400: 'Bad Request', 401: 'Unauthorized', 403: 'Forbidden', 404: 
 /** Only the SPA shell and its assets load before auth so the login view can render. */
 function isSpaPublicPath(pathname) {
   if (pathname === '/' || pathname === '/index.html' || pathname === '/main.js' || pathname === '/favicon.svg' || pathname === '/favicon.ico' || pathname === '/hive') return true;
-  return ['/styles/', '/ui/', '/lib/', '/room/', '/session/'].some(prefix => pathname.startsWith(prefix));
+  return ['/styles/', '/ui/', '/lib/', '/room/', '/session/', '/assets/'].some(prefix => pathname.startsWith(prefix));
 }
 
 function sendJson(res, status, body, extra = {}) {

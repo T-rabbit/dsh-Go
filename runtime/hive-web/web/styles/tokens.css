@@ -1,4 +1,4 @@
-/* Hive Web design tokens — Apple-flavoured, system fonts only, light + dark. */
+/* Hive Web design tokens — Apple-like glass over a cool ice-blue / lavender canvas. */
 
 :root {
   color-scheme: light dark;
@@ -6,46 +6,59 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Helvetica Neue", Arial, sans-serif;
   --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "PingFang SC", monospace;
 
-  --bg: #f4f2ec;
-  --surface: #fffdf8;
-  --soft: #ece8dc;
-  --ink: #1c1b18;
-  --muted: #706c62;
-  --line: rgba(60, 56, 48, 0.16);
-  --accent: #0b63ce;
-  --honey: #f0a51c;
-  --honey-ink: #684200;
-  --honey-soft: rgba(240, 165, 28, 0.18);
-  --danger: #c6392c;
+  --bg: #eef3fb;
+  --bg-grad: radial-gradient(1100px 620px at 50% -8%, #f9fbff 0%, rgba(244, 248, 253, 0) 70%), linear-gradient(180deg, #edf2fb 0%, #f3f6fc 55%, #eef3fb 100%);
+  --surface: #ffffff;
+  --surface-2: #f7f9fe;
+  --soft: #e9eef8;
+  --ink: #1a2335;
+  --muted: #7b89a3;
+  --line: rgba(105, 125, 170, 0.16);
+  --line-strong: rgba(105, 125, 170, 0.28);
+  --accent: #2f6fed;
+  --accent-ink: #1e4fd0;
+  --accent-soft: #d6e2f9;
+  --honey: #f4a726;
+  --honey-ink: #765100;
+  --honey-soft: rgba(244, 167, 38, 0.18);
+  --danger: #e5484d;
   --warning: #9a5a00;
   --success: #1f7a3f;
-  --shadow: 0 10px 30px rgba(50, 40, 10, 0.14);
-  --glass: rgba(255, 253, 248, 0.78);
-  --scrim: rgba(0, 0, 0, 0.36);
+  --shadow: 0 4px 20px rgba(30, 50, 100, 0.08);
+  --shadow-strong: 0 14px 40px rgba(30, 50, 100, 0.16);
+  --glass: rgba(255, 255, 255, 0.72);
+  --glass-border: rgba(255, 255, 255, 0.7);
+  --scrim: rgba(22, 32, 54, 0.28);
 
   --radius: 12px;
-  --radius-sm: 8px;
+  --radius-sm: 10px;
   --radius-lg: 16px;
   --radius-xl: 22px;
   --radius-pill: 999px;
   --bar: 56px;
   --hairline: 1px;
   --touch: 44px;
+  --on-surface: #ffffff;
 
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
 
-  --agent-dsh: #4d6bfe;
-  --agent-antigravity: #e07b00;
-  --agent-claude: #c96442;
-  --agent-codex: #10a37f;
+  --agent-dsh: #3a5be0;
+  --agent-antigravity: #e2792e;
+  --agent-claude: #b8623f;
+  --agent-codex: #168a6e;
+  --agent-gemini: #4a7dff;
+  --agent-goose: #6a8a57;
+  --agent-opencode: #5d6f93;
+  --agent-pi: #7d6ad6;
+  --agent-qwen: #7d5bd6;
 
-  --hive-ground: #efe6cc;
-  --hive-cell: #fffaf0;
-  --hive-cell-foot: #f3e5bf;
-  --hive-ghost: rgba(60, 56, 48, 0.28);
+  --hive-ground: #e7eefb;
+  --hive-cell: #ffffff;
+  --hive-cell-foot: #eef3fc;
+  --hive-ghost: rgba(100, 125, 180, 0.16);
   --hive-accent: var(--accent);
   --hive-ink: var(--ink);
   --hive-honey: var(--honey);
@@ -54,65 +67,85 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #131210;
-    --surface: #1d1b18;
-    --soft: #26231f;
-    --ink: #f2eee4;
-    --muted: #a49d8f;
-    --line: rgba(255, 255, 255, 0.14);
-    --accent: #6cb3ff;
-    --honey: #ffc64d;
+    --bg: #0e1523;
+    --bg-grad: radial-gradient(900px 600px at 50% -8%, #1b2a45 0%, rgba(16, 24, 40, 0) 70%), linear-gradient(180deg, #0f1626 0%, #111a2c 55%, #0e1523 100%);
+    --surface: #1a2438;
+    --surface-2: #162033;
+    --soft: #23304a;
+    --ink: #edf2fb;
+    --muted: #96a6c2;
+    --line: rgba(150, 175, 220, 0.18);
+    --line-strong: rgba(150, 175, 220, 0.32);
+    --accent: #6ea8ff;
+    --accent-ink: #9bbcff;
+    --accent-soft: #2b3c63;
+    --honey: #ffc25a;
     --honey-ink: #ffdf9f;
-    --honey-soft: rgba(255, 198, 77, 0.16);
-    --danger: #ff6b5e;
+    --honey-soft: rgba(255, 194, 90, 0.16);
+    --danger: #ff6b63;
     --warning: #f5a623;
     --success: #45c76c;
-    --shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
-    --glass: rgba(29, 27, 24, 0.78);
-    --scrim: rgba(0, 0, 0, 0.55);
-
+    --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    --shadow-strong: 0 16px 44px rgba(0, 0, 0, 0.5);
+    --glass: rgba(26, 36, 56, 0.72);
+    --glass-border: rgba(150, 180, 230, 0.16);
+    --scrim: rgba(0, 0, 0, 0.5);
     --agent-dsh: #7d93ff;
     --agent-antigravity: #ffa53a;
     --agent-claude: #e08560;
     --agent-codex: #2fbf9b;
-
-    --hive-ground: #201b12;
-    --hive-cell: #2b2417;
-    --hive-cell-foot: #352c1b;
-    --hive-ghost: rgba(255, 255, 255, 0.22);
+    --agent-gemini: #8ab4ff;
+    --agent-goose: #a0bd8b;
+    --agent-opencode: #93a7cc;
+    --agent-pi: #a99aff;
+    --agent-qwen: #ad9aff;
+    --hive-ground: #111a2e;
+    --hive-cell: #1d283e;
+    --hive-cell-foot: #162034;
+    --hive-ghost: rgba(160, 180, 220, 0.15);
   }
 }
 
 :root[data-theme="dark"] {
-  --bg: #131210;
-  --surface: #1d1b18;
-  --soft: #26231f;
-  --ink: #f2eee4;
-  --muted: #a49d8f;
-  --line: rgba(255, 255, 255, 0.14);
-  --accent: #6cb3ff;
-  --honey: #ffc64d;
+  --bg: #0e1523;
+  --bg-grad: radial-gradient(900px 600px at 50% -8%, #1b2a45 0%, rgba(16, 24, 40, 0) 70%), linear-gradient(180deg, #0f1626 0%, #111a2c 55%, #0e1523 100%);
+  --surface: #1a2438;
+  --surface-2: #162033;
+  --soft: #23304a;
+  --ink: #edf2fb;
+  --muted: #96a6c2;
+  --line: rgba(150, 175, 220, 0.18);
+  --line-strong: rgba(150, 175, 220, 0.32);
+  --accent: #6ea8ff;
+  --accent-ink: #9bbcff;
+  --accent-soft: #2b3c63;
+  --honey: #ffc25a;
   --honey-ink: #ffdf9f;
-  --honey-soft: rgba(255, 198, 77, 0.16);
-  --danger: #ff6b5e;
+  --honey-soft: rgba(255, 194, 90, 0.16);
+  --danger: #ff6b63;
   --warning: #f5a623;
   --success: #45c76c;
-  --shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
-  --glass: rgba(29, 27, 24, 0.78);
-  --scrim: rgba(0, 0, 0, 0.55);
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-strong: 0 16px 44px rgba(0, 0, 0, 0.5);
+  --glass: rgba(26, 36, 56, 0.72);
+  --glass-border: rgba(150, 180, 230, 0.16);
+  --scrim: rgba(0, 0, 0, 0.5);
   --agent-dsh: #7d93ff;
   --agent-antigravity: #ffa53a;
   --agent-claude: #e08560;
   --agent-codex: #2fbf9b;
-  --hive-ground: #201b12;
-  --hive-cell: #2b2417;
-  --hive-cell-foot: #352c1b;
-  --hive-ghost: rgba(255, 255, 255, 0.22);
+  --agent-gemini: #8ab4ff;
+  --agent-goose: #a0bd8b;
+  --agent-opencode: #93a7cc;
+  --agent-pi: #a99aff;
+  --agent-qwen: #ad9aff;
+  --hive-ground: #111a2e;
+  --hive-cell: #1d283e;
+  --hive-cell-foot: #162034;
+  --hive-ghost: rgba(160, 180, 220, 0.15);
 }
 
-:root[data-theme="light"] {
-  color-scheme: light;
-}
+:root[data-theme="light"] { color-scheme: light; }
 
 /* ── base reset ─────────────────────────────────────────────────────────── */
 
@@ -125,7 +158,9 @@ html, body { min-height: 100%; }
 body {
   margin: 0;
   min-height: 100dvh;
-  background: var(--bg);
+  background-color: var(--bg);
+  background-image: var(--bg-grad);
+  background-attachment: fixed;
   color: var(--ink);
   font-family: var(--font-sans);
   font-size: 15px;
@@ -140,7 +175,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 img, svg { display: block; max-width: 100%; }
 a { color: var(--accent); text-underline-offset: 2px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-::selection { background: var(--honey-soft); }
+::selection { background: var(--accent-soft); }
 
 /* ── global controls (44px touch targets) ──────────────────────────────── */
 
@@ -201,15 +236,20 @@ textarea { min-height: 88px; resize: vertical; }
 
 .muted { color: var(--muted); }
 
+.glass { background: var(--glass); border: 1px solid var(--glass-border); box-shadow: var(--shadow); -webkit-backdrop-filter: blur(22px) saturate(160%); backdrop-filter: blur(22px) saturate(160%); }
+
 .card {
   background: var(--surface);
-  border: var(--hairline) solid var(--line);
-  border-radius: var(--radius-lg);
+  border: 0;
+  border-radius: var(--radius-xl);
   box-shadow: var(--shadow);
   padding: 0.75rem 1rem;
 }
 
 .danger { color: var(--danger); }
+
+.agent-icon { display: inline-block; object-fit: contain; flex: 0 0 auto; border-radius: 30%; }
+.user-icon { object-fit: contain; }
 
 .sr-only {
   position: absolute;
@@ -223,8 +263,7 @@ textarea { min-height: 88px; resize: vertical; }
   border: 0;
 }
 
-/* A native <dialog class="hw-modal">: centred by the UA; a custom class may
-   change the layout. */
+/* A native <dialog class="hw-modal">: centred by the UA; a custom class may change the layout. */
 .hw-modal {
   margin: auto;
   padding: 0;
@@ -232,7 +271,7 @@ textarea { min-height: 88px; resize: vertical; }
   border-radius: var(--radius-xl);
   background: var(--surface);
   color: var(--ink);
-  box-shadow: var(--shadow);
+  box-shadow: var(--shadow-strong);
   width: min(92vw, 420px);
   max-height: min(86dvh, 760px);
   overflow: auto;

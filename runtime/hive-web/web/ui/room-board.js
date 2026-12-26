@@ -3,6 +3,7 @@
 // whom to give it to while nobody has it. Also adds a task and answers a task's question.
 import { el, icon } from '../lib/dom.js';
 import { agoText } from './room-talk.js';
+import { agentIcon } from '../lib/brand.js';
 
 const L = (ctx, key, params) => (typeof ctx.t === 'function' ? ctx.t(key, params ?? {}) : key);
 
@@ -138,7 +139,7 @@ export function createRoomBoard(ctx, roomId, opts = {}) {
     const state = el('span', 'rm-task-state' + (task.state === 'need' ? ' rm-task-state-need' : ''), stateText);
     row.append(check, title, state);
     const seat = (room.seats ?? []).find((s) => s.id === task.who);
-    if (seat) row.append(el('span', 'rm-task-seat', seatName(seat).slice(0, 1).toUpperCase()));
+    if (seat) row.append(el('span', 'rm-task-seat', agentIcon(seat.agent, 16)));
     row.addEventListener('click', () => { openId = openId === task.id ? null : task.id; render(); });
     holder.append(row);
     if (open) holder.append(taskMore(task, tasks));
@@ -202,7 +203,7 @@ export function createRoomBoard(ctx, roomId, opts = {}) {
         mark.type = 'button';
         mark.title = seatName(seat);
         mark.setAttribute('aria-label', seatName(seat));
-        mark.textContent = seatName(seat).slice(0, 1).toUpperCase();
+        mark.append(agentIcon(seat.agent, 18));
         mark.addEventListener('click', () => call('room-assign', { room: roomId, task: task.id, to: seat.id }));
         assign.append(mark);
       }
