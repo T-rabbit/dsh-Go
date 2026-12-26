@@ -211,7 +211,9 @@ export function mountRoom(root, ctx, roomId) {
 
   function autoGrow() {
     input.style.setProperty('height', 'auto');
-    input.style.setProperty('height', Math.min(160, Math.max(24, input.scrollHeight)) + 'px');
+    const next = Math.min(160, Math.max(42, input.scrollHeight));
+    input.style.setProperty('height', next + 'px');
+    input.style.setProperty('overflow-y', next >= 160 ? 'auto' : 'hidden');
   }
 
   function updateSendState() {

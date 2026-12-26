@@ -38,7 +38,7 @@
   --bar: 56px;
   --hairline: 1px;
   --touch: 44px;
-  --on-surface: #ffffff;
+  --on-surface: var(--ink);
 
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-right: env(safe-area-inset-right, 0px);

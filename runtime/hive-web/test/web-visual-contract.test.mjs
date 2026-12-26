@@ -44,3 +44,22 @@ test('the floating app bar has menu/title/plus instead of stacking status, langu
   assert.doesNotMatch(main, /langBtn|themeBtn|backBtn/);
   assert.match(main, /openMenu\(\)/);
 });
+
+
+test('P1 colour safety: --on-surface follows the theme ink and .rm-plain explicitly uses ink', () => {
+  assert.match(src('styles/tokens.css'), /--on-surface: var\(--ink\);/);
+  assert.match(src('styles/room.css'), /\.rm-plain \{[^}]*color: var\(--ink\);/);
+  assert.doesNotMatch(src('styles/tokens.css'), /--on-surface: #ffffff/);
+});
+
+test('composer textarea is vertically centred with 22px line height and never shows native resize arrows', () => {
+  const css = src('styles/room.css');
+  for (const re of [/\bline-height: 22px;/, /\bpadding: 10px 0;/, /\bmin-height: 42px;/, /\balign-self: center;/, /\bresize: none;/, /\boverflow-y: hidden;/]) assert.match(css, re);
+  assert.match(src('ui/room-page.js'), /next >= 160 \? 'auto' : 'hidden'/);
+});
+
+test('the read-more toggle uses an inline chevron svg (no U+2304 tofu)', () => {
+  const talk = src('ui/room-talk.js');
+  assert.match(talk, /toggle\.append\(icon\('chevron', 14\)\)/);
+  assert.equal(talk.includes('\u2304'), false);
+});

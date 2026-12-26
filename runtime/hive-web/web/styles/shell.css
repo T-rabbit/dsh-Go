@@ -10,7 +10,7 @@ body { color: var(--ink); overscroll-behavior: none; -webkit-font-smoothing: ant
 .app-bar {
   position: sticky; top: 0; z-index: 40;
   display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 8px;
-  padding: calc(env(safe-area-inset-top) + 8px) 14px 4px;
+  min-height: calc(var(--bar, 56px) + env(safe-area-inset-top)); box-sizing: border-box; padding: calc(env(safe-area-inset-top) + 4px) 14px 0;
   background: transparent; border: 0; pointer-events: none;
 }
 .app-bar > * { pointer-events: auto; }
