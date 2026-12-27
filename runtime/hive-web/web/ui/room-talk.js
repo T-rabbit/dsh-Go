@@ -168,7 +168,6 @@ function seatOfCell(room, cellId) {
 export function createRoomTalk(ctx, roomId, options = {}) {
   const wrap = el('div', 'rm-talk-wrap');
   const scroller = el('div', 'rm-talk');
-  scroller.tabIndex = 0;
   const inner = el('div', 'rm-talk-inner');
   scroller.append(inner);
 
@@ -186,6 +185,7 @@ export function createRoomTalk(ctx, roomId, options = {}) {
   let seen = 0;
   let unread = 0;
   let away = false;
+  let pinnedTop = null;
   const expanded = new Set();
 
   const onEnter = (cellId) => {
@@ -442,8 +442,16 @@ export function createRoomTalk(ctx, roomId, options = {}) {
     fabCount.textContent = unread > 99 ? '99+' : String(unread);
   }
 
+  function scrollToBottom() {
+    scroller.scrollTop = scroller.scrollHeight;
+    pinnedTop = scroller.scrollTop;
+  }
+
   function onScroll() {
-    const atBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+    // A card or draft can shrink the list before our own scroll event fires.
+    // Only a change in position should cancel the pending resize pin.
+    const atBottom = scroller.scrollTop === pinnedTop || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48;
+    pinnedTop = null;
     if (atBottom) {
       away = false;
       seen = entries.length;
@@ -469,7 +477,7 @@ export function createRoomTalk(ctx, roomId, options = {}) {
     entries = roomEntries(room, model.events ?? []);
     render();
     if (wasBottom || beforeCount === 0) {
-      scroller.scrollTop = scroller.scrollHeight;
+      scrollToBottom();
       seen = entries.length;
       unread = 0;
       away = false;
@@ -487,7 +495,7 @@ export function createRoomTalk(ctx, roomId, options = {}) {
     el: wrap,
     update,
     destroy() { scroller.removeEventListener('scroll', onScroll); inner.textContent = ''; },
-    scrollToBottom() { scroller.scrollTop = scroller.scrollHeight; },
+    scrollToBottom,
     atBottom(slack = 0) { return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48 + slack; },
     wasAtBottom() { return !away; },
   };

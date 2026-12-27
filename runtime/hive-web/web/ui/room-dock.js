@@ -49,7 +49,7 @@ export function createRoomDock(ctx, roomId, options = {}) {
   stop.type = 'button';
   stop.setAttribute('aria-label', L(ctx, 'roomStopAll'));
   stop.title = L(ctx, 'roomStopAll');
-  stop.append(icon('stop', 14));
+  stop.append(icon('stop', 12));
   stop.hidden = true;
   stop.addEventListener('click', async () => {
     try { await ctx.call('room-stop', { room: roomId }); } catch { /* ctx.call already said why */ }
@@ -164,6 +164,8 @@ export function createRoomDock(ctx, roomId, options = {}) {
 
   function render() {
     stack.textContent = '';
+    stack.hidden = true;
+    stop.hidden = true;
     if (!room) return;
     const who = whoOf();
     const tasks = room.tasks ?? [];
@@ -172,7 +174,7 @@ export function createRoomDock(ctx, roomId, options = {}) {
     const names = [];
     if (showLive) names.push('live');
     if (showTasks) names.push('tasks');
-    if (!names.length) { stack.hidden = true; return; }
+    if (!names.length) return;
     stack.hidden = false;
     if (!names.includes(front)) front = names[0];
     const others = names.filter((n) => n !== front);

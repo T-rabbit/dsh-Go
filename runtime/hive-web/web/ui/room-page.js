@@ -32,6 +32,7 @@ export function mountRoom(root, ctx, roomId) {
   let room = null;
   let to = null;
   let files = [];
+  let headerSig = '';
   let asksSig = '';
   let waitsSig = '';
   let modalBoard = null;
@@ -42,6 +43,7 @@ export function mountRoom(root, ctx, roomId) {
   const body = el('div', 'rm-body');
   const col = el('div', 'rm-col');
   const talkHost = el('div', 'rm-talk-host');
+  const cards = el('div', 'rm-cards');
   const dockHost = el('div', 'rm-dock-host');
   const asksHost = el('div', 'rm-asks-host');
   const waitsHost = el('div', 'rm-waits-host');
@@ -49,7 +51,8 @@ export function mountRoom(root, ctx, roomId) {
   const boardHost = el('aside', 'rm-board-host');
   const missing = el('div', 'rm-missing');
 
-  col.append(talkHost, dockHost, asksHost, waitsHost, composerHost);
+  cards.append(dockHost, asksHost, waitsHost);
+  col.append(talkHost, cards, composerHost);
   body.append(col, boardHost, missing);
   page.append(header, body);
   root.textContent = '';
@@ -76,7 +79,6 @@ export function mountRoom(root, ctx, roomId) {
     if (typeof ctx.openSide === 'function') {
       ctx.openSide(roomId, (seatId) => {
         to = seatId || null;
-        renderHeader();
         renderComposer();
         input.focus();
       });
@@ -100,6 +102,11 @@ export function mountRoom(root, ctx, roomId) {
   }
 
   function renderHeader() {
+    // A live message must not replace the button under a held finger or close its dial.
+    const seats = room.seats ?? [];
+    const sig = JSON.stringify([room.title, seats.map(s => [s.id, s.agent, s.node, seatName(s)])]);
+    if (sig === headerSig) return;
+    headerSig = sig;
     header.textContent = '';
     unbindDial?.(); unbindDial = null;
     const back = el('button', 'icon-btn rm-head-back');
@@ -108,9 +115,6 @@ export function mountRoom(root, ctx, roomId) {
     back.append(icon('back', 20));
     back.addEventListener('click', () => ctx.back?.());
     header.append(back);
-    if (!room) return;
-
-    const seats = room.seats ?? [];
     const spread = new Set(seats.map((s) => s.node)).size > 1;
     const main = el('button', 'rm-head-main');
     main.type = 'button';
@@ -130,11 +134,13 @@ export function mountRoom(root, ctx, roomId) {
     const members = el('button', 'rm-head-members');
     members.type = 'button';
     members.setAttribute('aria-label', L(ctx, 'roomMembersTitle'));
-    for (const seat of seats) members.append(agentIcon(seat.agent || seat.id, 22));
+    const visible = seats.length > 5 ? 4 : seats.length;
+    for (const seat of seats.slice(0, visible)) members.append(agentIcon(seat.agent || seat.id, 22));
+    if (seats.length > visible) members.append(el('span', 'rm-head-extra', '+' + (seats.length - visible)));
     members.addEventListener('click', () => typeof ctx.openSide === 'function' ? ctx.openSide(roomId) : pickRecipient());
     header.append(members);
     unbindDial = bindDial(members, ctx, () => seats, (seatId) => {
-      to = seatId || null; renderHeader(); renderComposer(); input.focus();
+      to = seatId || null; renderComposer(); input.focus();
     });
   }
 
@@ -172,7 +178,7 @@ export function mountRoom(root, ctx, roomId) {
     atBtn.textContent = '@';
     atBtn.setAttribute('aria-label', TR(ctx, '选择对谁说', 'Choose who to tell'));
     atBtn.addEventListener('click', () => {
-      if (to) { to = null; renderHeader(); renderComposer(); input.focus(); return; }
+      if (to) { to = null; renderComposer(); input.focus(); return; }
       pickRecipient();
     });
 
@@ -209,6 +215,18 @@ export function mountRoom(root, ctx, roomId) {
   composerHost.append(composer);
   buildComposer();
 
+  // A short drag or a tap to stop momentum can synthesize a mouse press that
+  // blurs the editor. Leave native scrolling, long-press selection and controls alone.
+  function keepEditorFocus(event) {
+    const active = document.activeElement;
+    if (event.button !== 0 || !page.contains(active) || !active.matches('input, textarea, [contenteditable]')) return;
+    if (event.target.closest('button, a, input, textarea, select, summary, label, [role="button"], [contenteditable]')) return;
+    const touch = event.sourceCapabilities?.firesTouchEvents || window.matchMedia('(pointer: coarse)').matches;
+    if (!touch) return;
+    event.preventDefault();
+  }
+  page.addEventListener('mousedown', keepEditorFocus);
+
   // The soft keyboard shrinks the visual viewport (often one frame later via viewport.js rAF):
   // pin the last line after layout settles using ResizeObserver + rAF so long talks stay at bottom.
   let pinFrame = 0;
@@ -223,18 +241,27 @@ export function mountRoom(root, ctx, roomId) {
   const pinTalkOnKeyboard = () => {
     if (talk.wasAtBottom() || talk.atBottom()) schedulePinBottom();
   };
+  // Wait for both scroll containers to settle after a keyboard or candidate bar resize.
+  const showAnswer = () => {
+    const field = document.activeElement;
+    if (cards.contains(field) && field.matches('input, textarea')) field.scrollIntoView({ block: 'center' });
+  };
   const talkResizeObserver = typeof ResizeObserver === 'function'
-    ? new ResizeObserver(() => { if (talk.wasAtBottom()) talk.scrollToBottom(); })
+    ? new ResizeObserver(() => {
+      if (talk.wasAtBottom()) talk.scrollToBottom();
+      showAnswer();
+    })
     : null;
   talkResizeObserver?.observe(talk.el);
+  talkResizeObserver?.observe(cards);
+  cards.addEventListener('focusin', showAnswer);
   input.addEventListener('focus', pinTalkOnKeyboard);
   window.visualViewport?.addEventListener('resize', pinTalkOnKeyboard);
 
   function autoGrow() {
+    // CSS caps this natural height as the keyboard changes, even without an input event.
     input.style.setProperty('height', 'auto');
-    const next = Math.min(160, Math.max(42, input.scrollHeight));
-    input.style.setProperty('height', next + 'px');
-    input.style.setProperty('overflow-y', next >= 160 ? 'auto' : 'hidden');
+    input.style.setProperty('height', input.scrollHeight + 'px');
   }
 
   function updateSendState() {
@@ -368,6 +395,9 @@ export function mountRoom(root, ctx, roomId) {
     model = nextModel ?? {};
     room = (model.rooms ?? []).find((r) => r.id === roomId) ?? null;
     if (!room) {
+      unbindDial?.(); unbindDial = null;
+      headerSig = '';
+      dock.update(model);
       body.hidden = true;
       missing.hidden = false;
       missing.textContent = TR(ctx, '这个群不在了', 'This room is gone');
@@ -387,12 +417,14 @@ export function mountRoom(root, ctx, roomId) {
     if (modalBoard) modalBoard.update(model);
   }
 
-  renderHeader();
   apply(ctx.model ?? null);
 
   return {
     update(nextModel) { apply(nextModel); },
     destroy() {
+      unbindDial?.();
+      page.removeEventListener('mousedown', keepEditorFocus);
+      cards.removeEventListener('focusin', showAnswer);
       talkResizeObserver?.disconnect();
       window.visualViewport?.removeEventListener('resize', pinTalkOnKeyboard);
       try { talk.destroy(); dock.destroy(); board.destroy(); } catch { /* noop */ }

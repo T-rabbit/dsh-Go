@@ -5,6 +5,13 @@ import { test } from 'node:test';
 
 const src = path => readFileSync(new URL(`../web/${path}`, import.meta.url), 'utf8');
 
+// Match declarations on the intended selector, including comma-separated groups.
+const roomRules = [...src('styles/room.css').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)];
+function roomStyle(selector) {
+  return roomRules.filter(([, list]) => list.split(',').some(s => s.trim() === selector))
+    .map(([, , declarations]) => declarations).join(' ');
+}
+
 test('home map includes the person hexagon in its first device list and uses brand avatars', () => {
   const map = src('ui/hive-map.js');
   assert.match(map, /youCell = cells\.find\(\(cell\) => cell\.isYou\)/);
@@ -52,10 +59,13 @@ test('P1 colour safety: --on-surface follows the theme ink and .rm-plain explici
   assert.doesNotMatch(src('styles/tokens.css'), /--on-surface: #ffffff/);
 });
 
-test('composer textarea is vertically centred with 22px line height and never shows native resize arrows', () => {
-  const css = src('styles/room.css');
-  for (const re of [/\bline-height: 22px;/, /\bpadding: 10px 0;/, /\bmin-height: 42px;/, /\balign-self: center;/, /\bresize: none;/, /\boverflow-y: hidden;/]) assert.match(css, re);
-  assert.match(src('ui/room-page.js'), /next >= 160 \? 'auto' : 'hidden'/);
+test('composer grows to its text and scrolls at the visual viewport cap, including on keyboard resize', () => {
+  const css = roomStyle('.rm-composer-input');
+  for (const re of [/\bline-height: 22px;/, /\bpadding: 10px 0;/, /\bmin-height: 42px;/, /\balign-self: center;/, /\bresize: none;/, /\boverflow-y: auto;/]) assert.match(css, re);
+  assert.match(css, /max-height: clamp\(42px, [^;]*var\(--app-h, 100dvh\)[^;]*, 160px\)/);
+  const page = src('ui/room-page.js');
+  assert.match(page, /setProperty\('height', 'auto'\);\s*input\.style\.setProperty\('height', input\.scrollHeight/);
+  assert.doesNotMatch(page, /setProperty\('overflow-y',/);
 });
 
 test('the read-more toggle uses an inline chevron svg (no U+2304 tofu)', () => {
@@ -145,4 +155,131 @@ test('viewport sync writes --app-h/--app-top/--kb-inset and only flags is-kb for
   listeners.resize();
   flush();
   assert.equal(props.get('--app-h'), '400px');
+});
+
+test('a touch-generated mouse press keeps the room editor focused without cancelling gestures or controls', () => {
+  const page = src('ui/room-page.js');
+  assert.doesNotMatch(src('ui/room-talk.js'), /scroller\.tabIndex\s*=/);
+  assert.match(page, /page\.addEventListener\('mousedown', keepEditorFocus\)/);
+  assert.match(page, /page\.removeEventListener\('mousedown', keepEditorFocus\)/);
+  assert.doesNotMatch(page, /addEventListener\('(touchstart|touchmove|blur)',/);
+  const guard = page.slice(page.indexOf('function keepEditorFocus'), page.indexOf("page.addEventListener('mousedown'"));
+  assert.match(guard, /page\.contains\(active\).*active\.matches\('input, textarea, \[contenteditable\]'/);
+  assert.match(guard, /event\.target\.closest\('button, a, input, textarea, select, summary, label, \[role="button"\], \[contenteditable\]'\)\) return;/);
+  assert.match(guard, /firesTouchEvents[\s\S]+pointer: coarse[\s\S]+event\.preventDefault\(\)/);
+  assert.doesNotMatch(guard, /\.focus\(|stopPropagation|\.rm-talk/);
+});
+
+test('quotes, completion metadata, author names and files cannot widen the transcript', () => {
+  for (const selector of ['.rm-talk-host', '.rm-talk-wrap', '.rm-talk', '.rm-talk-inner', '.rm-entry', '.rm-text-body',
+    '.rm-text-body > *', '.rm-quote', '.rm-finish-line', '.rm-finish-title', '.rm-file-chip', '.rm-file-name',
+    '.rm-made-chip', '.rm-who', '.rm-who-sp']) assert.match(roomStyle(selector), /min-width: 0;/, selector);
+  for (const selector of ['.md', '.md p', '.rm-plain', '.rm-finish-result', '.rm-note-text']) {
+    assert.match(roomStyle(selector), /overflow-wrap: anywhere;/, selector);
+  }
+  for (const selector of ['.rm-made', '.rm-files']) assert.match(roomStyle(selector), /flex-wrap: wrap;/, selector);
+  for (const selector of ['.rm-time', '.rm-finish-count']) {
+    assert.match(roomStyle(selector), /flex: 0 0 auto;/, selector);
+    assert.match(roomStyle(selector), /white-space: nowrap;/, selector);
+  }
+  assert.match(roomStyle('.rm-text-body > *'), /max-width: 100%;/);
+  assert.match(roomStyle('.md-code'), /max-width: 100%;.*overflow-x: auto;/);
+  assert.match(roomStyle('.rm-dock-title'), /max-width: \d+%;.*text-overflow: ellipsis;/);
+  assert.match(roomStyle('.rm-bubble-mode .rm-theirs-body.rm-bubble'), /border-radius: 18px;.*max-width: 92%;/);
+  for (const mode of ['.rm-bubble-mode', '.rm-page-mode']) assert.match(roomStyle(mode + ' .rm-mine-block'), /max-width: 86%;/);
+});
+
+test('stop sits in the front row, with a smaller circle and a full 44px touch target', () => {
+  assert.match(roomStyle('.rm-dock'), /align-items: flex-end;/);
+  assert.match(roomStyle('.rm-dock-front'), /grid-row: 2;/);
+  const stop = roomStyle('.rm-stop');
+  assert.match(stop, /grid-area: 2 \/ 2; align-self: center; position: relative;/);
+  assert.match(stop, /width: 32px; height: 32px; min-width: 0; min-height: 0;/);
+  assert.match(roomStyle('.rm-stop::before'), /content: ''; position: absolute; inset: -6px;/);
+  assert.match(src('ui/room-dock.js'), /icon\('stop', 12\)/);
+});
+
+function installRoomDOM(t) {
+  class Node extends EventTarget {
+    children = [];
+    dataset = {};
+    style = { setProperty() {} };
+    set textContent(_) { this.children = []; }
+    append(...nodes) { this.children.push(...nodes); }
+    setAttribute() {}
+  }
+  const previous = { Node: globalThis.Node, document: globalThis.document };
+  t.after(() => Object.assign(globalThis, previous));
+  const make = () => new Node();
+  Object.assign(globalThis, { Node, document: { createElement: make, createElementNS: make, createTextNode: make } });
+}
+
+test('a delayed scroll event from the last pin preserves bottom tracking, but reading history cancels it', async t => {
+  const { createRoomTalk } = await import('../web/ui/room-talk.js');
+  installRoomDOM(t);
+  const talk = createRoomTalk({}, 'r');
+  const [list] = talk.el.children;
+  let top = 0;
+  list.scrollHeight = 1000;
+  list.clientHeight = 400;
+  Object.defineProperty(list, 'scrollTop', {
+    get: () => top,
+    set: value => { top = Math.min(value, list.scrollHeight - list.clientHeight); },
+  });
+  talk.scrollToBottom();
+  list.clientHeight = 250;
+  list.dispatchEvent(new Event('scroll'));
+  assert.equal(talk.wasAtBottom(), true);
+  talk.scrollToBottom();
+  assert.equal(list.scrollTop, 750);
+  list.scrollTop -= 120;
+  list.dispatchEvent(new Event('scroll'));
+  assert.equal(talk.wasAtBottom(), false);
+  talk.destroy();
+});
+
+test('stop clears on pause, completion, busy-to-idle without a task, and room removal', async t => {
+  const { createRoomDock } = await import('../web/ui/room-dock.js');
+  installRoomDOM(t);
+  const dock = createRoomDock({}, 'r');
+  const stop = dock.el.children.find(node => node.className === 'rm-stop');
+  const update = (busy, state, paused = false) => {
+    const room = { id: 'r', seats: [{ id: 's' }], cells: { s: 'agent' }, tasks: state ? [{ id: 't', state }] : [], paused, updatedAt: 1 };
+    dock.update({ rooms: [room], cells: [{ id: 'agent', room: 'r', busy }], now: 1 });
+    return stop.hidden;
+  };
+  assert.equal(update(true), false);
+  assert.equal(update(false), true);
+  assert.equal(update(false, 'doing'), false);
+  assert.equal(update(true, 'doing', true), true);
+  assert.equal(update(true, 'doing'), false);
+  assert.equal(update(false, 'done'), true);
+  assert.equal(update(true), false);
+  dock.update({ rooms: [] });
+  assert.equal(stop.hidden, true);
+});
+
+test('header limits only the avatar preview and the dial can reach members beyond it', () => {
+  const page = src('ui/room-page.js');
+  assert.match(page, /seats\.length > 5 \? 4 : seats\.length/);
+  assert.match(page, /seats\.slice\(0, visible\)/);
+  assert.match(page, /'rm-head-extra', '\+' \+ \(seats\.length - visible\)/);
+  assert.match(page, /members\.addEventListener\('click'.*ctx\.openSide\(roomId\)/);
+  assert.match(page, /bindDial\(members, ctx, \(\) => seats,/);
+  assert.match(page, /if \(sig === headerSig\) return;/);
+  assert.match(roomStyle('.rm-head-members'), /touch-action: none;/);
+  assert.match(src('ui/hive-dial.js'), /count > 5 \|\| radius/);
+  assert.match(src('styles/sheets.css'), /\.hw-dial--grid \{[^}]*max-height:[^}]*overflow-y: auto;/);
+});
+
+test('short rooms scroll cards and attachments independently and keep the inline answer visible', () => {
+  for (const selector of ['.rm-cards', '.rm-asks-host', '.rm-waits-host', '.rm-dock-host', '.rm-composer-files']) {
+    assert.match(roomStyle(selector), /max-height: [^;]+; overflow-y: auto;/, selector);
+  }
+  assert.match(src('ui/room-page.js'), /col\.append\(talkHost, cards, composerHost\)/);
+  assert.match(src('styles/room.css'), /@container room \(max-height: 220px\) and \(min-width: 500px\)/);
+  assert.match(src('styles/room.css'), /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.rm-page,[^{]*\{[^}]*transition-duration: 0s !important;/);
+  assert.match(src('styles/room.css'), /@media \(pointer: coarse\) \{ \.rm-page input\.rm-input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\) \{ font-size: 16px;/);
+  assert.match(src('ui/room-page.js'), /observe\(cards\)/);
+  assert.match(src('ui/room-page.js'), /cards\.contains\(field\).*field\.scrollIntoView\(\{ block: 'center' \}\)/);
 });
