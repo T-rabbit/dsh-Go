@@ -488,5 +488,7 @@ export function createRoomTalk(ctx, roomId, options = {}) {
     update,
     destroy() { scroller.removeEventListener('scroll', onScroll); inner.textContent = ''; },
     scrollToBottom() { scroller.scrollTop = scroller.scrollHeight; },
+    atBottom(slack = 0) { return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48 + slack; },
+    wasAtBottom() { return !away; },
   };
 }

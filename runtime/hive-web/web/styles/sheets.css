@@ -47,7 +47,7 @@
 .hw-chron-lines { display: grid; gap: 4px; margin-top: 5px; font-size: 13px; line-height: 1.4; }
 .hw-chron-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hw-chron-line-more { color: var(--muted); }.hw-chron-gap { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; min-height: 28px; }.hw-chron-gap-rail { width: 14px; height: 25px; margin-left: 0; border-left: 1px dashed var(--line); }.hw-chron-more { margin-left: 22px; border: 0; background: none; color: var(--accent); padding: 8px; }
-.hw-new-room, .hw-seat-config { padding: 22px 20px calc(18px + var(--safe-bottom, 0px)); max-height: min(88dvh, 760px); overflow: auto; }
+.hw-new-room, .hw-seat-config { padding: 22px 20px calc(18px + var(--safe-bottom, 0px)); max-height: min(88dvh, 760px, calc(var(--app-h, 100dvh) - 16px)); overflow: auto; }
 .hw-new-choice label { display: flex; align-items: center; flex: 1; gap: 10px; min-width: 0; min-height: 44px; }
 .hw-new-name { display: inline-flex; align-items: center; gap: 8px; }
 .hw-member-name { display: inline-flex; align-items: center; gap: 8px; }

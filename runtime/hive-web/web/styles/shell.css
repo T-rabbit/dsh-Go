@@ -3,8 +3,8 @@
 html, body { margin: 0; height: 100%; }
 body { color: var(--ink); overscroll-behavior: none; -webkit-font-smoothing: antialiased; }
 
-#app, .app-shell { min-height: 100dvh; }
-.app-shell { display: flex; flex-direction: column; min-height: 100dvh; }
+#app, .app-shell { min-height: var(--app-h, 100dvh); }
+.app-shell { display: flex; flex-direction: column; min-height: var(--app-h, 100dvh); }
 
 /* The top bar floats transparently over the canvas: circle button · centred title · circle button. */
 .app-bar {
@@ -38,7 +38,7 @@ body { color: var(--ink); overscroll-behavior: none; -webkit-font-smoothing: ant
 .app-view { flex: 1 1 auto; min-height: 0; }
 .app-boot { min-height: 100dvh; display: grid; place-items: center; padding: 24px; color: var(--muted); }
 .app-shell[data-route="room"] .app-bar, .app-shell[data-route="session"] .app-bar { display: none; }
-.app-shell[data-route="room"] .app-view, .app-shell[data-route="session"] .app-view { min-height: 100dvh; }
+.app-shell[data-route="room"] .app-view, .app-shell[data-route="session"] .app-view { min-height: var(--app-h, 100dvh); }
 
 .app-menu { padding: 22px 20px 18px; width: min(88vw, 300px); }
 .app-menu h2 { font-size: 17px; font-weight: 700; margin-bottom: 10px; }
@@ -46,10 +46,10 @@ body { color: var(--ink); overscroll-behavior: none; -webkit-font-smoothing: ant
 .app-menu-row + .app-menu-row { border-top: 1px solid var(--line); }
 .app-menu-hint { font-size: 12px; color: var(--muted); }
 
-.hw-toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 200; max-width: min(92vw, 480px); padding: 10px 16px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 88%, transparent); color: var(--bg); font-size: 13px; box-shadow: var(--shadow-strong); pointer-events: none; }
+.hw-toast { position: fixed; left: 50%; bottom: calc(24px + var(--kb-inset, 0px) + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 200; max-width: min(92vw, 480px); padding: 10px 16px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 88%, transparent); color: var(--bg); font-size: 13px; box-shadow: var(--shadow-strong); pointer-events: none; }
 .hw-modal { border: 0; padding: 0; width: min(92vw, 540px); max-height: min(88dvh, 760px); border-radius: 22px; background: var(--surface); color: var(--ink); box-shadow: var(--shadow-strong); overflow: hidden; }
 .hw-modal::backdrop { background: var(--scrim); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
-.hw-modal--sheet { margin: auto 0 0; width: 100vw; max-width: 100vw; max-height: 90dvh; border-radius: 22px 22px 0 0; }
+.hw-modal--sheet { margin: auto 0 0; margin-bottom: var(--kb-inset, 0px); width: 100vw; max-width: 100vw; max-height: min(90dvh, calc(var(--app-h, 100dvh) - 12px)); border-radius: 22px 22px 0 0; }
 .hw-modal--drawer { position: fixed; inset: 0 0 0 auto; margin: 0; height: 100dvh; max-height: 100dvh; width: min(86vw, 380px); border-radius: 20px 0 0 20px; }
 .hw-modal--wide { width: min(96vw, 760px); }
 .hw-modal-close { position: absolute; top: 10px; right: 10px; z-index: 2; width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--soft); color: var(--ink); cursor: pointer; }

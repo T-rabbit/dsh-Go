@@ -209,6 +209,14 @@ export function mountRoom(root, ctx, roomId) {
   composerHost.append(composer);
   buildComposer();
 
+  // The soft keyboard shrinks the visual viewport without firing scroll: keep the last line
+  // above the composer if the talk was already at the bottom.
+  const pinTalkOnKeyboard = () => {
+    if (talk.wasAtBottom() || talk.atBottom()) talk.scrollToBottom();
+  };
+  input.addEventListener('focus', () => { if (talk.atBottom()) talk.scrollToBottom(); });
+  window.visualViewport?.addEventListener('resize', pinTalkOnKeyboard);
+
   function autoGrow() {
     input.style.setProperty('height', 'auto');
     const next = Math.min(160, Math.max(42, input.scrollHeight));
@@ -372,6 +380,7 @@ export function mountRoom(root, ctx, roomId) {
   return {
     update(nextModel) { apply(nextModel); },
     destroy() {
+      window.visualViewport?.removeEventListener('resize', pinTalkOnKeyboard);
       try { talk.destroy(); dock.destroy(); board.destroy(); } catch { /* noop */ }
       root.textContent = '';
     },

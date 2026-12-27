@@ -63,3 +63,82 @@ test('the read-more toggle uses an inline chevron svg (no U+2304 tofu)', () => {
   assert.match(talk, /toggle\.append\(icon\('chevron', 14\)\)/);
   assert.equal(talk.includes('\u2304'), false);
 });
+
+test('the viewport shrinks for the soft keyboard and the composer follows --app-h / --kb-inset', () => {
+  const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
+  assert.match(html, /interactive-widget=resizes-content/);
+  const room = src('styles/room.css');
+  assert.match(room, /\.rm-page \{[^}]*position: fixed; top: var\(--app-top, 0px\); left: 0; right: 0;/);
+  assert.match(room, /\.rm-page \{[^}]*height: var\(--app-h, 100dvh\)/);
+  assert.match(room, /\.app-shell\.is-kb \.rm-composer-host \{[^}]*padding-bottom: 6px/);
+  assert.match(room, /@media \(pointer: coarse\) \{ \.rm-composer-input \{ font-size: 16px; \} \}/);
+  const hive = src('styles/hive.css');
+  assert.match(hive, /\.hv-panel \{[^}]*bottom: calc\(8px \+ var\(--kb-inset, 0px\) \+ var\(--safe-bottom\)\)/);
+  assert.match(hive, /\.app-shell\.is-kb \.hv-panel \{[^}]*--kb-inset/);
+  assert.match(hive, /@media \(pointer: coarse\) \{ \.hv-panel__input \{ font-size: 16px; \} \}/);
+  assert.match(src('styles/shell.css'), /\.hw-toast \{[^}]*var\(--kb-inset, 0px\)/);
+  assert.match(src('styles/shell.css'), /\.hw-modal--sheet \{[^}]*margin-bottom: var\(--kb-inset, 0px\)/);
+  assert.match(src('styles/sheets.css'), /calc\(var\(--app-h, 100dvh\) - 16px\)/);
+  assert.match(src('main.js'), /installViewportSync\(\)/);
+  assert.match(src('ui/room-talk.js'), /atBottom\(slack = 0\)/);
+  assert.match(src('ui/room-page.js'), /visualViewport\?\.addEventListener\('resize', pinTalkOnKeyboard\)/);
+});
+
+test('viewport sync writes --app-h/--app-top/--kb-inset and only flags is-kb for a real keyboard', async () => {
+  const { installViewportSync } = await import('../web/lib/viewport.js');
+  const props = new Map();
+  const toggles = new Map();
+  const listeners = {};
+  let scrolls = 0;
+  let raf = null;
+  const flush = () => { const fn = raf; raf = null; fn(); };
+  const vv = { height: 700, offsetTop: 0, scale: 1, addEventListener: (type, fn) => { listeners[type] = fn; } };
+  const shell = { dataset: { route: 'room' }, classList: { toggle: (name, on) => toggles.set(name, on) } };
+  const doc = {
+    documentElement: { style: { setProperty: (key, value) => props.set(key, value) } },
+    querySelector: () => shell,
+    addEventListener: (type, fn) => { listeners['doc:' + type] = fn; },
+  };
+  const win = {
+    innerHeight: 700, innerWidth: 390, scrollY: 0, visualViewport: vv,
+    addEventListener: (type, fn) => { listeners['win:' + type] = fn; },
+    requestAnimationFrame: (fn) => { raf = fn; return 1; },
+    scrollTo: () => { scrolls++; },
+  };
+  installViewportSync(win, doc);
+  assert.equal(props.get('--app-h'), '700px');
+  assert.equal(props.get('--app-top'), '0px');
+  assert.equal(props.get('--kb-inset'), '0px');
+  assert.equal(toggles.get('is-kb'), false);
+
+  // iOS Safari: visualViewport shrinks and is pushed down by offsetTop
+  vv.height = 400; vv.offsetTop = 60;
+  listeners.resize();
+  flush();
+  assert.equal(props.get('--app-h'), '400px');
+  assert.equal(props.get('--app-top'), '60px');
+  assert.equal(props.get('--kb-inset'), '240px');
+  assert.equal(toggles.get('is-kb'), true);
+  assert.equal(scrolls, 0);
+
+  // Android resizes-content: innerHeight shrinks with vv, so kb-inset stays 0 (no double offset)
+  win.innerHeight = 400; vv.height = 400; vv.offsetTop = 0;
+  listeners.resize();
+  flush();
+  assert.equal(props.get('--kb-inset'), '0px');
+  assert.equal(toggles.get('is-kb'), false);
+
+  // A focused editable still flags the keyboard when kb-inset is 0
+  listeners['doc:focusin']({ target: { tagName: 'TEXTAREA' } });
+  flush();
+  assert.equal(toggles.get('is-kb'), true);
+  listeners['doc:focusout']();
+  flush();
+  assert.equal(toggles.get('is-kb'), false);
+
+  // Pinch zoom is not a keyboard
+  vv.scale = 2; vv.height = 300;
+  listeners.resize();
+  flush();
+  assert.equal(props.get('--app-h'), '400px');
+});

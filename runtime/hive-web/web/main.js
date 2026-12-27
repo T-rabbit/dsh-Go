@@ -13,6 +13,7 @@ import { mountLogin } from './ui/login-view.js';
 import { openSide } from './ui/room-side.js';
 import { openNew } from './ui/new-room.js';
 import { openSeat } from './ui/seat-config.js';
+import { installViewportSync } from './lib/viewport.js';
 
 const app = document.getElementById('app');
 const front = readFront();
@@ -373,4 +374,5 @@ async function boot() {
   channel.connect();
 }
 
+installViewportSync();
 boot();
