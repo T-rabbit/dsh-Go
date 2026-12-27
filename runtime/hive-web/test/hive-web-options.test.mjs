@@ -4,7 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request as httpRequest } from 'node:http';
 import { test } from 'node:test';
-import { createOptionsProvider, listDirectory, parseCodexConfigToml, parseDshPatchYaml } from '../src/options.js';
+import {
+  createOptionsProvider,
+  formatAgyModelData,
+  formatDshCatalog,
+  listDirectory,
+  parseCodexConfigToml,
+  parseDshPatchYaml,
+} from '../src/options.js';
 import { startServer } from '../src/server.js';
 
 const SAMPLE_DSH_YAML = `
@@ -48,7 +55,7 @@ const SAMPLE_DSH_YAML = `
     reasoningEffort: high
 `;
 
-test('parseDshPatchYaml extracts provider-prefixed model IDs, efforts, defaults, and omits secrets', () => {
+test('parseDshPatchYaml extracts provider-prefixed model IDs, group, efforts, defaults, and omits secrets', () => {
   const parsed = parseDshPatchYaml(SAMPLE_DSH_YAML);
   assert.equal(parsed.defaultModel, 'custom-magpie/xingchi/gpt-6.3-astra');
   assert.equal(parsed.defaultEffort, 'high');
@@ -56,19 +63,129 @@ test('parseDshPatchYaml extracts provider-prefixed model IDs, efforts, defaults,
   assert.deepEqual(parsed.models[0], {
     id: 'custom-magpie/auto/deepseek-v4.1-flash',
     label: 'V4.1 Flash Magpie',
-    description: 'magpie',
+    group: 'magpie',
     efforts: ['off', 'low', 'high', 'max'],
   });
   assert.deepEqual(parsed.models[1], {
     id: 'custom-magpie/xingchi/gpt-6.3-astra',
     label: 'GPT-6.3 Astra',
-    description: 'magpie',
+    group: 'magpie',
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
   });
   const text = JSON.stringify(parsed);
   assert.equal(text.includes('super-secret-key'), false);
   assert.equal(text.includes('CUSTOM_MAGPIE_API_KEY'), false);
   assert.equal(text.includes('192.168.8.28:3425'), false);
+});
+
+test('formatDshCatalog filters routableProviders, preserves groups, efforts, and default selection', () => {
+  const catalog = {
+    default: { provider: 'custom-magpie', model: 'group/gpt-6.3astra', reasoningEffort: 'high' },
+    routableProviders: ['deepseek-official', 'custom-magpie'],
+    groups: [
+      {
+        id: 'deepseek-official',
+        name: 'DeepSeek API',
+        models: [
+          {
+            id: 'deepseek-flash',
+            name: 'DeepSeek-V4.1-Flash',
+            reasoning: { efforts: [{ id: 'off' }, { id: 'low' }, { id: 'high' }, { id: 'max' }], defaultEffort: 'high' },
+          },
+        ],
+      },
+      {
+        id: 'hidden-provider',
+        name: 'Should Be Filtered',
+        models: [{ id: 'nope', name: 'Nope' }],
+      },
+      {
+        id: 'custom-magpie',
+        name: 'magpie',
+        models: [
+          {
+            id: 'group/gpt-6.3astra',
+            name: 'GPT-6.3Astra',
+            reasoning: { efforts: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }, { id: 'max' }] },
+          },
+        ],
+      },
+    ],
+  };
+  const formatted = formatDshCatalog(catalog);
+  assert.equal(formatted.defaultModel, 'custom-magpie/group/gpt-6.3astra');
+  assert.equal(formatted.defaultEffort, 'high');
+  assert.deepEqual(formatted.models, [
+    {
+      id: 'deepseek-official/deepseek-flash',
+      label: 'DeepSeek-V4.1-Flash',
+      group: 'DeepSeek API',
+      efforts: ['off', 'low', 'high', 'max'],
+      defaultEffort: 'high',
+    },
+    {
+      id: 'custom-magpie/group/gpt-6.3astra',
+      label: 'GPT-6.3Astra',
+      group: 'magpie',
+      efforts: ['low', 'medium', 'high', 'max'],
+    },
+  ]);
+  assert.deepEqual(formatted.efforts.map(e => e.id), ['off', 'low', 'medium', 'high', 'max']);
+});
+
+test('formatAgyModelData groups thinking-tier variants separately and strips quota/descriptions', () => {
+  const raw = {
+    defaultOverrideModelConfig: { modelOrAlias: { model: 'MODEL_NEON_HIGH' } },
+    clientModelConfigs: [
+      { label: 'Gemini Neon (XHigh)', modelOrAlias: { model: 'MODEL_NEON_XHIGH' }, quotaInfo: { remainingFraction: 0.09 }, tagDescription: 'Deep reasoning' },
+      { label: 'Gemini Neon (Low)', modelOrAlias: { model: 'MODEL_NEON_LOW' }, quotaInfo: { remainingFraction: 0.09 } },
+      { label: 'Gemini Neon (High)', modelOrAlias: { model: 'MODEL_NEON_HIGH' }, quotaInfo: { remainingFraction: 0.09 } },
+      { label: 'Gemini Neon (Medium)', modelOrAlias: { model: 'MODEL_NEON_MED' }, quotaInfo: { remainingFraction: 0.09 } },
+      { label: 'Orchestrator (Neon)', modelOrAlias: { model: 'MODEL_ORCH_NEON' }, quotaInfo: { remainingFraction: 0.09 }, tagDescription: 'Neon offloads steps' },
+      { label: 'Claude Opus 5.5 (Low)', modelOrAlias: { model: 'MODEL_OPUS_LOW' }, quotaInfo: { remainingFraction: 1 } },
+      { label: 'Claude Opus 5.5 (Medium)', modelOrAlias: { model: 'MODEL_OPUS_MED' }, quotaInfo: { remainingFraction: 1 } },
+      { label: 'Claude Opus 5.5 (High)', modelOrAlias: { model: 'MODEL_OPUS_HIGH' }, quotaInfo: { remainingFraction: 1 } },
+      { label: 'Disabled Model (High)', disabled: true, modelOrAlias: { model: 'MODEL_OFF' } },
+    ],
+  };
+  const formatted = formatAgyModelData(raw);
+  assert.equal(formatted.defaultModel, 'MODEL_NEON_HIGH');
+  assert.equal(formatted.defaultEffort, 'high');
+  assert.equal(formatted.models.length, 3);
+
+  assert.deepEqual(formatted.models[0], {
+    id: 'MODEL_NEON_HIGH',
+    label: 'Gemini Neon',
+    efforts: ['low', 'medium', 'high', 'xhigh'],
+    defaultEffort: 'high',
+    effortModelMap: {
+      xhigh: 'MODEL_NEON_XHIGH',
+      low: 'MODEL_NEON_LOW',
+      high: 'MODEL_NEON_HIGH',
+      medium: 'MODEL_NEON_MED',
+    },
+  });
+  assert.deepEqual(formatted.models[1], {
+    id: 'MODEL_ORCH_NEON',
+    label: 'Orchestrator (Neon)',
+    efforts: [],
+  });
+  assert.deepEqual(formatted.models[2], {
+    id: 'MODEL_OPUS_HIGH',
+    label: 'Claude Opus 5.5',
+    efforts: ['low', 'medium', 'high'],
+    defaultEffort: 'high',
+    effortModelMap: {
+      low: 'MODEL_OPUS_LOW',
+      medium: 'MODEL_OPUS_MED',
+      high: 'MODEL_OPUS_HIGH',
+    },
+  });
+
+  const text = JSON.stringify(formatted);
+  assert.equal(text.includes('配额'), false);
+  assert.equal(text.includes('Deep reasoning'), false);
+  assert.equal(text.includes('Neon offloads'), false);
 });
 
 test('parseCodexConfigToml extracts top-level model and reasoning effort only', () => {
@@ -144,13 +261,11 @@ test('/api/options/models and /api/options/dirs enforce auth, Host, method, and 
   });
   t.after(() => server.close());
 
-  // 127.0.0.1 is a trusted proxy here, so unauthenticated requests must be rejected (401).
   for (const path of ['/api/options/models', '/api/options/dirs']) {
     const r = await fetch(server.url + path);
     assert.equal(r.status, 401, path);
   }
 
-  // Bad Host must be 403 (use http.request because fetch ignores forbidden Host header).
   const badHostStatus = await new Promise((resolve, reject) => {
     const u = new URL(server.url + '/api/options/models');
     const req = httpRequest({
@@ -162,14 +277,12 @@ test('/api/options/models and /api/options/dirs enforce auth, Host, method, and 
   });
   assert.equal(badHostStatus, 403);
 
-  // Non-GET must be 405 (with CSRF header so it reaches method check).
   const postRes = await fetch(server.url + '/api/options/models', {
     method: 'POST',
     headers: { authorization: `Bearer ${token}`, 'x-hive-csrf': '1' },
   });
   assert.equal(postRes.status, 405);
 
-  // Authenticated GET /api/options/models
   const modelsRes = await fetch(server.url + '/api/options/models', {
     headers: { authorization: `Bearer ${token}` },
   });
@@ -181,7 +294,6 @@ test('/api/options/models and /api/options/dirs enforce auth, Host, method, and 
   assert.ok(modelsBody.agents['acp:agy'].models.length >= 3);
   assert.equal(JSON.stringify(modelsBody).includes('super-secret-key'), false);
 
-  // Authenticated GET /api/options/dirs
   const dirsRes = await fetch(server.url + '/api/options/dirs', {
     headers: { authorization: `Bearer ${token}` },
   });
@@ -207,5 +319,7 @@ test('new-room.js and seat-config.js wire pickers.js without touching l10n keys'
   assert.match(seatConfig, /createDirPicker/);
   assert.match(seatConfig, /createModelEffortControls/);
   assert.match(pickers, /openDirBrowser/);
+  assert.match(pickers, /effortModelMap/);
+  assert.match(pickers, /optgroup/);
   assert.doesNotMatch(pickers, /style=/);
 });

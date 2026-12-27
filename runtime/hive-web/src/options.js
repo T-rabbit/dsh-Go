@@ -1,18 +1,22 @@
 // Discover selectable models, reasoning efforts, and working directories for hive-web.
 // Zero external dependencies; never returns credentials, API keys, tokens, or base URLs.
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { discover } from './agy-suite/discover.js';
 
-const CACHE_TTL_MS = 30_000;
+const CACHE_TTL_MS = 5_000;
 const MAX_DIR_ENTRIES = 200;
 
 const SECRET_KEYS = new Set([
   'apikey', 'api_key', 'apikeyenv', 'api_key_env',
   'token', 'secret', 'password', 'authorization', 'baseurl', 'base_url',
 ]);
+
+const EFFORT_ORDER = ['off', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
+const EFFORT_ORDER_INDEX = new Map(EFFORT_ORDER.map((id, i) => [id, i]));
 
 const EFFORT_LABELS = {
   off: '关闭',
@@ -30,10 +34,12 @@ const EFFORT_LABELS = {
 const DEFAULT_DSH_EFFORTS = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 const DEFAULT_CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
 
+const AGY_TIER_RE = /\s*\((Off|None|Minimal|Low|Medium|High|XHigh|Max|Ultra)\)\s*$/i;
+
 const DEFAULT_AGY_MODELS = [
-  { id: 'MODEL_PLACEHOLDER_M532', label: 'Gemini Neon (High)', description: 'Antigravity flagship reasoning' },
-  { id: 'MODEL_PLACEHOLDER_M427', label: 'Gemini Carbon (High)', description: 'Frontier Gemini model' },
-  { id: 'MODEL_PLACEHOLDER_M525', label: 'Gemini Hydrogen (High)', description: 'Fast Gemini model' },
+  { id: 'MODEL_PLACEHOLDER_M532', label: 'Gemini Neon', efforts: [], effortModelMap: {} },
+  { id: 'MODEL_PLACEHOLDER_M427', label: 'Gemini Carbon', efforts: [], effortModelMap: {} },
+  { id: 'MODEL_PLACEHOLDER_M525', label: 'Gemini Hydrogen', efforts: [], effortModelMap: {} },
 ];
 
 const DEFAULT_CWD_PRESETS = [
@@ -69,6 +75,14 @@ const AGY_MODELS_SCRIPT = `
   process.stdout.write(await response.text());
 `;
 
+function sortEffortIds(ids) {
+  return [...ids].sort((a, b) => {
+    const ia = EFFORT_ORDER_INDEX.has(a) ? EFFORT_ORDER_INDEX.get(a) : 999;
+    const ib = EFFORT_ORDER_INDEX.has(b) ? EFFORT_ORDER_INDEX.get(b) : 999;
+    return ia !== ib ? ia - ib : a.localeCompare(b);
+  });
+}
+
 function toEffortOptions(ids) {
   const seen = new Set();
   const out = [];
@@ -95,7 +109,6 @@ function unquoteYaml(raw) {
     }
     return s;
   }
-  // Strip inline comment only when preceded by whitespace.
   const commentMatch = /\s+#/.exec(s);
   if (commentMatch) s = s.slice(0, commentMatch.index).trim();
   return s;
@@ -112,14 +125,13 @@ function parseKv(line) {
 }
 
 /**
- * Pure-JS indentation-aware parser for DSH cordis.patch.yml.
+ * Pure-JS indentation-aware parser for DSH cordis.patch.yml (fallback when live dsh-web RPC is unavailable).
  * Extracts only llm-pi-ai provider/model metadata and agent-default-model; skips all secrets.
  */
 export function parseDshPatchYaml(yamlText) {
   const empty = { defaultModel: null, defaultEffort: null, models: [], efforts: toEffortOptions(DEFAULT_DSH_EFFORTS) };
   if (typeof yamlText !== 'string' || !yamlText.trim()) return empty;
 
-  // Split top-level YAML array entries (`- ...` at indent 0).
   const items = [];
   let current = null;
   for (const rawLine of yamlText.split(/\r?\n/)) {
@@ -203,7 +215,7 @@ export function parseDshPatchYaml(yamlText) {
         const entry = {
           id: fullId,
           label: currentModel.name || currentModel.id,
-          description: providerDisplay || providerKey,
+          group: providerDisplay || providerKey,
         };
         if (currentModel.efforts.length) entry.efforts = currentModel.efforts;
         models.push(entry);
@@ -275,7 +287,6 @@ export function parseDshPatchYaml(yamlText) {
         continue;
       }
       if (modelsIndent !== null && currentModel && modelItemIndent !== null && indent > modelItemIndent) {
-        // Ignore nested blocks under compat/input except reasoningEfforts.
         if (effortsIndent === null) {
           const kv = parseKv(trimmed);
           if (!kv || SECRET_KEYS.has(kv.key.toLowerCase())) continue;
@@ -310,6 +321,61 @@ export function parseDshPatchYaml(yamlText) {
   };
 }
 
+/**
+ * Formats the live DSH `models/catalog` RPC result value into hive-web options.
+ */
+export function formatDshCatalog(value) {
+  const groups = Array.isArray(value?.groups) ? value.groups : [];
+  const routable = Array.isArray(value?.routableProviders) && value.routableProviders.length
+    ? new Set(value.routableProviders)
+    : null;
+  const models = [];
+  const seen = new Set();
+  const effortUnion = new Set();
+
+  for (const group of groups) {
+    const groupId = typeof group?.id === 'string' ? group.id.trim() : '';
+    if (!groupId) continue;
+    if (routable && !routable.has(groupId)) continue;
+    const groupName = (typeof group?.name === 'string' && group.name.trim()) || groupId;
+    for (const model of Array.isArray(group?.models) ? group.models : []) {
+      const modelId = typeof model?.id === 'string' ? model.id.trim() : '';
+      if (!modelId) continue;
+      const fullId = `${groupId}/${modelId}`;
+      if (seen.has(fullId)) continue;
+      seen.add(fullId);
+      const rawEfforts = Array.isArray(model?.reasoning?.efforts)
+        ? model.reasoning.efforts.map(e => (typeof e === 'string' ? e : e?.id)).filter(id => typeof id === 'string' && id.trim()).map(id => id.trim())
+        : [];
+      for (const eff of rawEfforts) effortUnion.add(eff);
+      const entry = {
+        id: fullId,
+        label: (typeof model?.name === 'string' && model.name.trim()) || modelId,
+        group: groupName,
+      };
+      if (rawEfforts.length) entry.efforts = rawEfforts;
+      if (typeof model?.reasoning?.defaultEffort === 'string' && model.reasoning.defaultEffort.trim()) {
+        entry.defaultEffort = model.reasoning.defaultEffort.trim();
+      }
+      models.push(entry);
+    }
+  }
+
+  const def = value?.default;
+  const defaultProvider = typeof def?.provider === 'string' ? def.provider.trim() : '';
+  const defaultModelId = typeof def?.model === 'string' ? def.model.trim() : '';
+  const defaultModel = defaultProvider && defaultModelId
+    ? `${defaultProvider}/${defaultModelId}`
+    : (defaultModelId || null);
+  const defaultEffort = (typeof def?.reasoningEffort === 'string' && def.reasoningEffort.trim()) || null;
+
+  const efforts = effortUnion.size
+    ? toEffortOptions(sortEffortIds(effortUnion))
+    : toEffortOptions(DEFAULT_DSH_EFFORTS);
+
+  return { defaultModel, defaultEffort, models, efforts };
+}
+
 /** Extracts only top-level model and model_reasoning_effort from Codex config.toml. */
 export function parseCodexConfigToml(tomlText) {
   if (typeof tomlText !== 'string' || !tomlText.trim()) {
@@ -320,7 +386,7 @@ export function parseCodexConfigToml(tomlText) {
   for (const rawLine of tomlText.split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;
-    if (line.startsWith('[')) break; // Stop at first TOML table header.
+    if (line.startsWith('[')) break;
     const m = /^([a-zA-Z0-9_-]+)\s*=\s*"([^"]*)"/.exec(line);
     if (!m) continue;
     if (m[1] === 'model') defaultModel = m[2].trim() || null;
@@ -347,36 +413,99 @@ function defaultAgyTransport({ container, hub }) {
   });
 }
 
-function formatAgyModelData(data) {
+/**
+ * Groups Antigravity model variants that differ only by trailing thinking tier
+ * (Low/Medium/High/XHigh/...) into clean base models with separated `efforts`
+ * and `effortModelMap`, omitting quota percentages and verbose descriptions.
+ */
+export function formatAgyModelData(data) {
   const configs = Array.isArray(data?.clientModelConfigs) ? data.clientModelConfigs : [];
-  const defaultModel = data?.defaultOverrideModelConfig?.modelOrAlias?.model || null;
-  const models = [];
-  const seen = new Set();
+  const rawDefaultId = data?.defaultOverrideModelConfig?.modelOrAlias?.model || null;
+
+  const groupedOrder = [];
+  const groupedMap = new Map();
+  const seenIds = new Set();
+  let defaultModel = null;
+  let defaultEffort = null;
+
   for (const cfg of configs) {
     if (cfg?.disabled) continue;
     const id = cfg?.modelOrAlias?.model || cfg?.modelOrAlias?.alias;
     const label = typeof cfg?.label === 'string' ? cfg.label.trim() : '';
-    if (!id || !label || seen.has(id)) continue;
-    seen.add(id);
-    const parts = [];
-    const frac = cfg?.quotaInfo?.remainingFraction;
-    if (typeof frac === 'number' && Number.isFinite(frac)) {
-      parts.push(`配额 ${Math.round(frac * 100)}%`);
+    if (!id || !label || seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const match = AGY_TIER_RE.exec(label);
+    if (match) {
+      const baseLabel = label.slice(0, match.index).trim();
+      const tier = match[1].toLowerCase();
+      let entry = groupedMap.get(baseLabel);
+      if (!entry) {
+        entry = { label: baseLabel, grouped: true, effortModelMap: {}, tiers: new Set() };
+        groupedMap.set(baseLabel, entry);
+        groupedOrder.push(entry);
+      }
+      if (!entry.effortModelMap[tier]) {
+        entry.effortModelMap[tier] = id;
+        entry.tiers.add(tier);
+      }
+      if (id === rawDefaultId) {
+        defaultModel = id;
+        defaultEffort = tier;
+      }
+    } else {
+      const key = `\0standalone:${id}`;
+      const entry = { label, grouped: false, id };
+      groupedMap.set(key, entry);
+      groupedOrder.push(entry);
+      if (id === rawDefaultId) {
+        defaultModel = id;
+        defaultEffort = null;
+      }
     }
-    if (typeof cfg?.tagDescription === 'string' && cfg.tagDescription.trim()) {
-      parts.push(cfg.tagDescription.trim());
+  }
+
+  if (!groupedOrder.length) {
+    return {
+      defaultModel: rawDefaultId || DEFAULT_AGY_MODELS[0].id,
+      defaultEffort: null,
+      models: DEFAULT_AGY_MODELS.map(m => ({ ...m })),
+    };
+  }
+
+  const models = groupedOrder.map(entry => {
+    if (!entry.grouped) {
+      return { id: entry.id, label: entry.label, efforts: [] };
     }
-    models.push({
-      id,
-      label,
-      ...(parts.length ? { description: parts.join(' · ') } : {}),
-    });
+    const efforts = sortEffortIds(entry.tiers);
+    let groupDefaultEffort = null;
+    if (rawDefaultId) {
+      for (const tier of efforts) {
+        if (entry.effortModelMap[tier] === rawDefaultId) { groupDefaultEffort = tier; break; }
+      }
+    }
+    if (!groupDefaultEffort) {
+      groupDefaultEffort = efforts.includes('high')
+        ? 'high'
+        : efforts.includes('medium')
+          ? 'medium'
+          : efforts[0];
+    }
+    return {
+      id: entry.effortModelMap[groupDefaultEffort],
+      label: entry.label,
+      efforts,
+      defaultEffort: groupDefaultEffort,
+      effortModelMap: entry.effortModelMap,
+    };
+  });
+
+  if (!defaultModel) {
+    defaultModel = models[0].id;
+    defaultEffort = models[0].defaultEffort ?? null;
   }
-  if (!models.length) {
-    return { defaultModel: defaultModel || DEFAULT_AGY_MODELS[0].id, models: DEFAULT_AGY_MODELS.map(m => ({ ...m })) };
-  }
-  const pickedDefault = models.some(m => m.id === defaultModel) ? defaultModel : models[0].id;
-  return { defaultModel: pickedDefault, models };
+
+  return { defaultModel, defaultEffort, models };
 }
 
 function makeDirError(status, code, message) {
@@ -494,12 +623,12 @@ function mergeModelOptions(base = [], extra = []) {
       map.set(id, {
         id,
         label: (typeof item.label === 'string' && item.label.trim()) || id,
+        ...(typeof item.group === 'string' && item.group.trim() ? { group: item.group.trim() } : {}),
         ...(typeof item.description === 'string' && item.description.trim() ? { description: item.description.trim() } : {}),
         ...(Array.isArray(item.efforts) && item.efforts.length ? { efforts: item.efforts } : {}),
       });
     } else {
       if ((!prev.label || prev.label === prev.id) && typeof item.label === 'string' && item.label.trim()) prev.label = item.label.trim();
-      if (!prev.description && typeof item.description === 'string' && item.description.trim()) prev.description = item.description.trim();
       if (!prev.efforts?.length && Array.isArray(item.efforts) && item.efforts.length) prev.efforts = item.efforts;
     }
   }
@@ -589,6 +718,7 @@ export function createOptionsProvider({
   probeUpstream = true,
 } = {}) {
   let cache = null;
+  let dshCookieCache = null;
 
   const resolveUpstream = () => {
     if (!upstream) return null;
@@ -596,7 +726,62 @@ export function createOptionsProvider({
     catch { return null; }
   };
 
-  async function loadDsh() {
+  async function fetchDshCookie(base, token, cacheKey) {
+    const authRes = await fetch(`${base}/?token=${encodeURIComponent(token)}`, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(2500),
+    });
+    const rawCookies = typeof authRes.headers.getSetCookie === 'function'
+      ? authRes.headers.getSetCookie()
+      : (authRes.headers.get('set-cookie') ? [authRes.headers.get('set-cookie')] : []);
+    const cookie = rawCookies.map(c => String(c).split(';')[0]).filter(Boolean).join('; ');
+    if (!cookie) throw new Error('DSH auth returned no cookie');
+    dshCookieCache = { key: cacheKey, cookie };
+    return cookie;
+  }
+
+  async function fetchLiveDshModels(target) {
+    if (!target?.host || !target?.port || !target?.token) return null;
+    const host = target.host.includes(':') ? `[${target.host}]` : target.host;
+    const dshInfoResp = await fetch(`http://${host}:${target.port}/dsh-go/v1/dsh`, {
+      headers: { Authorization: `Bearer ${target.token}` },
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!dshInfoResp.ok) return null;
+    const dshInfo = await dshInfoResp.json();
+    if (!dshInfo?.running || !dshInfo?.port || !dshInfo?.token) return null;
+
+    const base = `http://127.0.0.1:${dshInfo.port}`;
+    const cacheKey = `${dshInfo.port}:${dshInfo.token}`;
+    let cookie = dshCookieCache?.key === cacheKey ? dshCookieCache.cookie : null;
+    if (!cookie) cookie = await fetchDshCookie(base, dshInfo.token, cacheKey);
+
+    const callCatalog = async (cookieHeader) => fetch(`${base}/api/models/catalog`, {
+      method: 'POST',
+      headers: { cookie: cookieHeader, 'content-type': 'application/json', origin: base },
+      body: JSON.stringify({ type: 'client-request', rpcId: randomUUID(), method: 'models/catalog', payload: { args: {} } }),
+      signal: AbortSignal.timeout(3000),
+    });
+
+    let rpcRes = await callCatalog(cookie);
+    if (rpcRes.status === 401 || rpcRes.status === 403) {
+      dshCookieCache = null;
+      cookie = await fetchDshCookie(base, dshInfo.token, cacheKey);
+      rpcRes = await callCatalog(cookie);
+    }
+    if (!rpcRes.ok) return null;
+    const body = await rpcRes.json();
+    if (!body?.result?.ok || !body?.result?.value) return null;
+    return formatDshCatalog(body.result.value);
+  }
+
+  async function loadDsh(target) {
+    if (probeUpstream && target) {
+      try {
+        const live = await fetchLiveDshModels(target);
+        if (live?.models?.length) return live;
+      } catch { /* fall back to cordis.patch.yml */ }
+    }
     const file = dshPatchPath ?? join(env.DSH_HOME || join(homedir(), '.dsh'), 'profiles', 'web', 'cordis.patch.yml');
     try {
       const text = await readFile(file, 'utf8');
@@ -641,7 +826,7 @@ export function createOptionsProvider({
       const formatted = formatAgyModelData(rows);
       return {
         defaultModel: formatted.defaultModel,
-        defaultEffort: null,
+        defaultEffort: formatted.defaultEffort,
         models: formatted.models,
         efforts: [],
       };
@@ -659,11 +844,12 @@ export function createOptionsProvider({
     const now = Date.now();
     if (!refresh && cache && now - cache.updatedAt < CACHE_TTL_MS) return cache;
 
+    const target = resolveUpstream();
     const [dsh, codex, agy, liveCaps] = await Promise.all([
-      loadDsh(),
+      loadDsh(target),
       loadCodex(),
       loadAgy(),
-      probeUpstream ? queryUpstreamCapabilities(resolveUpstream()) : Promise.resolve(new Map()),
+      probeUpstream ? queryUpstreamCapabilities(target) : Promise.resolve(new Map()),
     ]);
 
     const agents = {
@@ -674,11 +860,16 @@ export function createOptionsProvider({
 
     for (const [backendId, caps] of liveCaps.entries()) {
       const current = agents[backendId] ?? { defaultModel: null, defaultEffort: null, models: [], efforts: [] };
+      const hasGroupedAgy = backendId === 'acp:agy' && current.models.some(m => m.effortModelMap && Object.keys(m.effortModelMap).length);
       const capModels = caps?.models?.options;
-      const mergedModels = Array.isArray(capModels) ? mergeModelOptions(current.models, capModels) : current.models;
+      const mergedModels = !hasGroupedAgy && Array.isArray(capModels)
+        ? mergeModelOptions(current.models, capModels)
+        : current.models;
       const defaultModel = current.defaultModel || caps?.models?.current || null;
       const capEfforts = caps?.effort?.levels;
-      const efforts = Array.isArray(capEfforts) && capEfforts.length ? toEffortOptions(capEfforts) : current.efforts;
+      const efforts = !hasGroupedAgy && Array.isArray(capEfforts) && capEfforts.length
+        ? toEffortOptions(capEfforts)
+        : current.efforts;
       const defaultEffort = current.defaultEffort || caps?.effort?.current || null;
       agents[backendId] = { defaultModel, defaultEffort, models: mergedModels, efforts };
     }

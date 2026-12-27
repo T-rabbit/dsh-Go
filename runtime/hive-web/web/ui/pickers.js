@@ -4,15 +4,12 @@ import { el, button, icon } from '../lib/dom.js';
 import { TR } from './room-chronicle.js';
 
 const CUSTOM = '__custom__';
-const CACHE_TTL_MS = 30_000;
 
-let modelCache = null;
 let modelInflight = null;
 let presetCache = null;
 
-/** Fetches /api/options/models with a short client-side cache; never throws. */
+/** Fetches /api/options/models fresh (backend caches for 5s); deduplicates concurrent calls. */
 export async function loadModelOptions(force = false) {
-  if (!force && modelCache && Date.now() - modelCache.at < CACHE_TTL_MS) return modelCache.data;
   if (!force && modelInflight) return modelInflight;
   modelInflight = (async () => {
     try {
@@ -22,10 +19,7 @@ export async function loadModelOptions(force = false) {
       });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const data = await resp.json();
-      if (data && typeof data === 'object') {
-        modelCache = { data, at: Date.now() };
-        return data;
-      }
+      if (data && typeof data === 'object') return data;
     } catch { /* fall back to manual input */ }
     return { agents: {} };
   })();
@@ -67,9 +61,15 @@ function shortLabel(path) {
   return parts.length ? parts[parts.length - 1] : '/';
 }
 
-function shortenText(text, max = 38) {
+function shortenText(text, max = 30) {
   const s = String(text || '').trim();
   return s.length > max ? s.slice(0, max - 1) + '…' : s;
+}
+
+function conciseModelId(id) {
+  const s = String(id || '').trim();
+  const slash = s.indexOf('/');
+  return slash > 0 && slash < s.length - 1 ? s.slice(slash + 1) : s;
 }
 
 /** Collects unique recent working directories from the live hive model. */
@@ -197,7 +197,6 @@ export function openDirBrowser(ctx, { initialPath = '', onPick } = {}) {
       if (path) {
         ctx.toast?.(err?.message || String(err));
         if (state.path !== path) { state.loading = false; pickBtn.disabled = !state.path; renderList(); return; }
-        // Fallback to default root if initial path no longer exists.
         try {
           const data = await fetchDir('', { hidden: hiddenToggle.checked });
           state.path = data.path;
@@ -316,13 +315,30 @@ const EFFORT_LABELS = {
   persistent: 'persistent',
 };
 
-function labelEffort(effort, fallback) {
+function labelEffort(effort, fallback = '') {
   if (!effort) return fallback;
   return EFFORT_LABELS[effort] ?? effort;
 }
 
+/** Resolves a raw modelId (including AGY tier variants in effortModelMap) back to base model + tier. */
+function resolveModelAndEffort(models, rawModelId, rawEffort) {
+  if (!rawModelId) return { entry: null, modelId: '', effort: rawEffort || '' };
+  for (const m of models ?? []) {
+    if (m?.effortModelMap && typeof m.effortModelMap === 'object') {
+      for (const [tier, mappedId] of Object.entries(m.effortModelMap)) {
+        if (mappedId === rawModelId) {
+          return { entry: m, modelId: m.id, effort: rawEffort || tier };
+        }
+      }
+    }
+  }
+  const direct = (models ?? []).find(m => m.id === rawModelId) ?? null;
+  return { entry: direct, modelId: rawModelId, effort: rawEffort || '' };
+}
+
 /**
- * Creates paired Model and Reasoning Effort selects with optional custom text fallback.
+ * Creates paired Model and Reasoning Effort selects with native optgroup support,
+ * clean single-line labels, AGY effortModelMap mapping, and custom text fallback.
  */
 export function createModelEffortControls(ctx, {
   agentId,
@@ -346,7 +362,7 @@ export function createModelEffortControls(ctx, {
     ? el('label', 'hw-picker-cell', el('span', 'hw-picker-tag', TR(ctx, '模型', 'Model')), modelSelect, modelCustom)
     : el('label', 'hw-field-label', el('span', '', TR(ctx, '模型', 'Model')), modelSelect, modelCustom);
   const effortBox = compact
-    ? el('label', 'hw-picker-cell', el('span', 'hw-picker-tag', TR(ctx, '思考', 'Effort')), effortSelect, effortCustom)
+    ? el('label', 'hw-picker-cell', el('span', 'hw-picker-tag', TR(ctx, '思考深度', 'Effort')), effortSelect, effortCustom)
     : el('label', 'hw-field-label', el('span', '', TR(ctx, '思考深度', 'Reasoning effort')), effortSelect, effortCustom);
   wrap.append(modelBox, effortBox);
 
@@ -355,22 +371,65 @@ export function createModelEffortControls(ctx, {
   let curEffort = String(effortValue || '').trim();
   let customModelMode = false;
   let customEffortMode = false;
+  let resolvedInitial = false;
+  let userTouched = false;
 
-  const getModel = () => customModelMode ? modelCustom.value.trim() : (modelSelect.value === CUSTOM ? modelCustom.value.trim() : modelSelect.value.trim());
-  const getEffort = () => customEffortMode ? effortCustom.value.trim() : (effortSelect.value === CUSTOM ? effortCustom.value.trim() : effortSelect.value.trim());
+  const modelsList = () => (Array.isArray(info?.models) ? info.models : []);
+
+  const activeModelEntry = () => {
+    if (customModelMode) return null;
+    const models = modelsList();
+    if (curModel) return resolveModelAndEffort(models, curModel, '').entry;
+    if (info?.defaultModel) return resolveModelAndEffort(models, info.defaultModel, '').entry;
+    return null;
+  };
+
+  const rawSelectedEffort = () => (customEffortMode ? effortCustom.value.trim() : (effortSelect.value === CUSTOM ? effortCustom.value.trim() : effortSelect.value.trim()));
+  const rawSelectedModel = () => (customModelMode ? modelCustom.value.trim() : (modelSelect.value === CUSTOM ? modelCustom.value.trim() : modelSelect.value.trim()));
+
+  const getModel = () => {
+    const selModel = rawSelectedModel();
+    const selEffort = rawSelectedEffort();
+    if (customModelMode) return selModel;
+    const models = modelsList();
+    const entry = selModel
+      ? resolveModelAndEffort(models, selModel, '').entry
+      : (info?.defaultModel ? resolveModelAndEffort(models, info.defaultModel, '').entry : null);
+    if (entry?.effortModelMap && Object.keys(entry.effortModelMap).length) {
+      if (!selModel && !selEffort) return '';
+      const targetEffort = selEffort || entry.defaultEffort || '';
+      return entry.effortModelMap[targetEffort] || entry.id;
+    }
+    return selModel;
+  };
+
+  const getEffort = () => {
+    const selModel = rawSelectedModel();
+    const selEffort = rawSelectedEffort();
+    if (!customModelMode) {
+      const models = modelsList();
+      const entry = selModel
+        ? resolveModelAndEffort(models, selModel, '').entry
+        : (info?.defaultModel ? resolveModelAndEffort(models, info.defaultModel, '').entry : null);
+      if (entry?.effortModelMap && Object.keys(entry.effortModelMap).length) {
+        return '';
+      }
+    }
+    return selEffort;
+  };
 
   const emit = () => {
-    curModel = getModel();
-    curEffort = getEffort();
-    onChange?.({ model: curModel, effort: curEffort });
+    curModel = rawSelectedModel();
+    curEffort = rawSelectedEffort();
+    onChange?.({ model: getModel(), effort: getEffort() });
   };
 
   const renderEfforts = () => {
-    const models = Array.isArray(info?.models) ? info.models : [];
-    const selectedModel = models.find(m => m.id === (customModelMode ? '' : curModel));
+    const entry = activeModelEntry();
+    const hasPerModelEfforts = Array.isArray(entry?.efforts);
     let effortList = [];
-    if (Array.isArray(selectedModel?.efforts) && selectedModel.efforts.length) {
-      effortList = selectedModel.efforts.map(e => (typeof e === 'string' ? { id: e, label: labelEffort(e, e) } : e));
+    if (hasPerModelEfforts) {
+      effortList = entry.efforts.map(e => (typeof e === 'string' ? { id: e, label: labelEffort(e, e) } : e));
     } else if (Array.isArray(info?.efforts)) {
       effortList = info.efforts;
     }
@@ -378,7 +437,7 @@ export function createModelEffortControls(ctx, {
     const noEfforts = info !== null && effortList.length === 0 && !curEffort && !customEffortMode;
     if (noEfforts) {
       effortSelect.replaceChildren();
-      const opt = el('option', '', TR(ctx, '默认（随模型）', 'Default (by model)'));
+      const opt = el('option', '', TR(ctx, '默认（无独立思考档）', 'Default (fixed)'));
       opt.value = '';
       effortSelect.append(opt);
       effortSelect.disabled = true;
@@ -391,8 +450,9 @@ export function createModelEffortControls(ctx, {
     effortSelect.disabled = false;
     effortSelect.replaceChildren();
 
-    const defaultLabel = info?.defaultEffort
-      ? TR(ctx, `默认（${labelEffort(info.defaultEffort, info.defaultEffort)}）`, `Default (${info.defaultEffort})`)
+    const effDefaultId = entry?.defaultEffort || info?.defaultEffort || '';
+    const defaultLabel = effDefaultId
+      ? TR(ctx, `默认（${labelEffort(effDefaultId, effDefaultId)}）`, `Default (${effDefaultId})`)
       : TR(ctx, '默认思考深度', 'Default effort');
     const defOpt = el('option', '', defaultLabel);
     defOpt.value = '';
@@ -409,7 +469,7 @@ export function createModelEffortControls(ctx, {
     }
 
     if (curEffort && !seen.has(curEffort) && !customEffortMode) {
-      const keep = el('option', '', curEffort);
+      const keep = el('option', '', labelEffort(curEffort, curEffort));
       keep.value = curEffort;
       effortSelect.append(keep);
     }
@@ -429,29 +489,52 @@ export function createModelEffortControls(ctx, {
   };
 
   const renderModels = () => {
-    const models = Array.isArray(info?.models) ? info.models : [];
+    const models = modelsList();
     modelSelect.replaceChildren();
 
-    const defaultEntry = info?.defaultModel ? models.find(m => m.id === info.defaultModel) : null;
-    const defText = info?.defaultModel
-      ? TR(ctx, `默认（${shortenText(defaultEntry?.label || info.defaultModel, 26)}）`, `Default (${shortenText(defaultEntry?.label || info.defaultModel, 26)})`)
+    const resolvedDefault = info?.defaultModel ? resolveModelAndEffort(models, info.defaultModel, '') : null;
+    const defLabel = resolvedDefault?.entry?.label || (info?.defaultModel ? conciseModelId(info.defaultModel) : '');
+    const defText = defLabel
+      ? TR(ctx, `默认（${shortenText(defLabel, 24)}）`, `Default (${shortenText(defLabel, 24)})`)
       : TR(ctx, '默认模型', 'Default model');
     const defOpt = el('option', '', defText);
     defOpt.value = '';
     modelSelect.append(defOpt);
 
     const seen = new Set();
-    for (const m of models) {
-      if (!m?.id || seen.has(m.id)) continue;
-      seen.add(m.id);
-      const text = m.description ? `${m.label || m.id} · ${shortenText(m.description, 26)}` : (m.label || m.id);
-      const opt = el('option', '', text);
-      opt.value = m.id;
-      modelSelect.append(opt);
+    const hasGroups = models.some(m => typeof m?.group === 'string' && m.group.trim());
+    if (hasGroups) {
+      const groupBuckets = new Map();
+      for (const m of models) {
+        if (!m?.id || seen.has(m.id)) continue;
+        seen.add(m.id);
+        const gName = (typeof m.group === 'string' && m.group.trim()) || TR(ctx, '其他', 'Other');
+        let bucket = groupBuckets.get(gName);
+        if (!bucket) { bucket = []; groupBuckets.set(gName, bucket); }
+        bucket.push(m);
+      }
+      for (const [gName, items] of groupBuckets.entries()) {
+        const og = document.createElement('optgroup');
+        og.label = gName;
+        for (const m of items) {
+          const opt = el('option', '', m.label || m.id);
+          opt.value = m.id;
+          og.append(opt);
+        }
+        modelSelect.append(og);
+      }
+    } else {
+      for (const m of models) {
+        if (!m?.id || seen.has(m.id)) continue;
+        seen.add(m.id);
+        const opt = el('option', '', m.label || m.id);
+        opt.value = m.id;
+        modelSelect.append(opt);
+      }
     }
 
     if (curModel && !seen.has(curModel) && !customModelMode) {
-      const keep = el('option', '', curModel);
+      const keep = el('option', '', conciseModelId(curModel));
       keep.value = curModel;
       modelSelect.append(keep);
     }
@@ -471,6 +554,7 @@ export function createModelEffortControls(ctx, {
   };
 
   modelSelect.addEventListener('change', () => {
+    userTouched = true;
     if (modelSelect.value === CUSTOM) {
       customModelMode = true;
       modelCustom.hidden = false;
@@ -480,13 +564,23 @@ export function createModelEffortControls(ctx, {
       customModelMode = false;
       modelCustom.hidden = true;
       curModel = modelSelect.value;
+      // Clear effort if the newly selected model doesn't support it.
+      const entry = activeModelEntry();
+      if (curEffort && Array.isArray(entry?.efforts) && entry.efforts.length && !entry.efforts.includes(curEffort)) {
+        curEffort = '';
+        customEffortMode = false;
+      } else if (curEffort && Array.isArray(entry?.efforts) && entry.efforts.length === 0) {
+        curEffort = '';
+        customEffortMode = false;
+      }
     }
     renderEfforts();
     emit();
   });
-  modelCustom.addEventListener('input', () => emit());
+  modelCustom.addEventListener('input', () => { userTouched = true; emit(); });
 
   effortSelect.addEventListener('change', () => {
+    userTouched = true;
     if (effortSelect.value === CUSTOM) {
       customEffortMode = true;
       effortCustom.hidden = false;
@@ -499,11 +593,17 @@ export function createModelEffortControls(ctx, {
     }
     emit();
   });
-  effortCustom.addEventListener('input', () => emit());
+  effortCustom.addEventListener('input', () => { userTouched = true; emit(); });
 
   const updateCatalog = (catalog) => {
     const agents = catalog?.agents ?? {};
     info = agents[agentId] ?? null;
+    if (!resolvedInitial && !userTouched && curModel) {
+      const resolved = resolveModelAndEffort(modelsList(), curModel, curEffort);
+      curModel = resolved.modelId;
+      curEffort = resolved.effort;
+      resolvedInitial = true;
+    }
     renderModels();
     renderEfforts();
   };
