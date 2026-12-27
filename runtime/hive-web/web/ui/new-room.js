@@ -34,7 +34,7 @@ export function allAgents(model) {
 }
 function labelOf(agent) { return agent.label || agentName(agent.id, agent.label) || agent.id; }
 
-export function openNew(ctx, roomId) {
+export function openNew(ctx, roomId, opts = {}) {
   const adding = Boolean(roomId);
   const currentRoom = adding ? (ctx.model?.rooms ?? []).find((item) => item.id === roomId) : null;
   const root = el('div', 'hw-new-room');
@@ -297,6 +297,16 @@ export function openNew(ctx, roomId) {
     } catch (error) { ctx.toast?.(error?.message || String(error)); }
   }, 'primary');
   actions.append(submit); root.append(actions);
+  if (!adding && opts?.agent) {
+    const wantedHost = opts.host != null ? String(opts.host) : null;
+    const match = (wantedHost != null ? agents.find((a) => a.id === opts.agent && String(a.host ?? '') === wantedHost) : null)
+      ?? agents.find((a) => a.id === opts.agent);
+    if (match) {
+      const preKey = `${match.host ?? ''}/${match.id}`;
+      picked.set(preKey, 1);
+      ensureSeats(preKey, 1);
+    }
+  }
   paintChoices(); paintFirst();
   const close = ctx.modal(root, 'hw-new-modal');
   void loadModelOptions().then((catalog) => {

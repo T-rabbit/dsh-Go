@@ -680,18 +680,30 @@ function drawCells(c, layout, pal, model, picked) {
   }
 
   const byId = new Map(listOf(model.cells).map((cell) => [cell.id, cell]));
-  for (const [id, at] of layout.cells) {
-    const cell = byId.get(id);
-    if (!cell) continue;
-    const outer = radius - 2.2;
+  const drawOneCell = (id, at, cell, elevated) => {
+    const outer = (radius - 2.2) * (elevated ? 1.14 : 1);
 
-    // 格身：上亮下暗的整块六边形。
-    hexPath(c, at, outer);
-    const body = c.createLinearGradient(0, at.y - outer, 0, at.y + outer);
-    body.addColorStop(0, pal.cell);
-    body.addColorStop(1, pal.cellFoot);
-    c.fillStyle = body;
-    c.fill();
+    if (elevated) {
+      c.save();
+      c.shadowColor = rgba(pal.dark ? '#000000' : pal.accent, pal.dark ? 0.52 : 0.24);
+      c.shadowBlur = 18;
+      c.shadowOffsetY = 6;
+      hexPath(c, at, outer);
+      const lift = c.createLinearGradient(0, at.y - outer, 0, at.y + outer);
+      lift.addColorStop(0, pal.dark ? '#35322e' : '#ffffff');
+      lift.addColorStop(1, pal.cell);
+      c.fillStyle = lift;
+      c.fill();
+      c.restore();
+    } else {
+      // 格身：上亮下暗的整块六边形。
+      hexPath(c, at, outer);
+      const body = c.createLinearGradient(0, at.y - outer, 0, at.y + outer);
+      body.addColorStop(0, pal.cell);
+      body.addColorStop(1, pal.cellFoot);
+      c.fillStyle = body;
+      c.fill();
+    }
 
     if (cell.waiting) {
       c.fillStyle = rgba(pal.accent, pal.dark ? 0.2 : 0.09);
@@ -726,16 +738,25 @@ function drawCells(c, layout, pal, model, picked) {
     // 格沿：上缘受光，下缘变暗。
     hexPath(c, at, outer - 0.7);
     c.strokeStyle = rgba(pal.dark ? '#000000' : '#ffffff', pal.dark ? 0.26 : 0.9);
-    c.lineWidth = 1.2;
+    c.lineWidth = elevated ? 1.6 : 1.2;
     c.stroke();
 
-    if (picked === id) {
-      hexPath(c, at, outer + 4);
-      c.strokeStyle = rgba(pal.accent, 0.7);
-      c.lineWidth = 2.4;
+    if (elevated) {
+      hexPath(c, at, outer + 2);
+      c.strokeStyle = rgba(pal.accent, 0.45);
+      c.lineWidth = 2;
       c.stroke();
     }
+  };
+
+  let pickedDraw = null;
+  for (const [id, at] of layout.cells) {
+    const cell = byId.get(id);
+    if (!cell) continue;
+    if (picked === id) { pickedDraw = [id, at, cell]; continue; }
+    drawOneCell(id, at, cell, false);
   }
+  if (pickedDraw) drawOneCell(pickedDraw[0], pickedDraw[1], pickedDraw[2], true);
 }
 
 function drawOverlay(c, layout, pal, model, anim) {

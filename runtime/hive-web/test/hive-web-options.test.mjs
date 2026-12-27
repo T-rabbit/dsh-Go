@@ -327,3 +327,16 @@ test('new-room.js and seat-config.js wire pickers.js without touching l10n keys'
   assert.match(newRoom, /成员名字不能重复/);
   assert.doesNotMatch(pickers, /style=/);
 });
+
+test('hex cells are clickable, elevated on selection, and hive-panel supports quick-send', async () => {
+  const css = await readFile(new URL('../web/styles/hive.css', import.meta.url), 'utf8');
+  const panel = await readFile(new URL('../web/ui/hive-panel.js', import.meta.url), 'utf8');
+  const map = await readFile(new URL('../web/ui/hive-map.js', import.meta.url), 'utf8');
+  assert.match(css, /\.hv-cell\s*\{[^}]*pointer-events:\s*auto;/);
+  assert.match(css, /\.hv-cell--picked\s*\{[^}]*scale\(/);
+  assert.match(panel, /hv-panel__composer/);
+  assert.match(panel, /hv-panel__new/);
+  assert.match(panel, /avatarFor/);
+  assert.doesNotMatch(panel, /\$\{device\.agents/);
+  assert.match(map, /pickedDraw/);
+});

@@ -296,6 +296,26 @@ export function mountHive(root, ctx) {
         onPick: (id) => pickCell(id),
         onOpenSession: (key) => ctx.go && ctx.go('session', key),
         onOpenRoom: (id) => ctx.go && ctx.go('room', id),
+        onNewChat: (targetCell) => {
+          picked = null;
+          device = null;
+          render();
+          ctx.openNew && ctx.openNew(null, { agent: targetCell.agent, host: targetCell.host });
+        },
+        onQuickSend: async (targetCell, message) => {
+          const mode = targetCell.mode || (targetCell.agent === 'codex' ? 'auto' : 'default');
+          const result = await ctx.call('room-open', {
+            text: message,
+            members: [{ agent: targetCell.agent, mode, first: true }],
+            cwd: targetCell.cwd || undefined,
+            each: false,
+            first: [],
+          });
+          picked = null;
+          device = null;
+          render();
+          if (result?.room) ctx.go && ctx.go('room', result.room);
+        },
       },
     });
   }

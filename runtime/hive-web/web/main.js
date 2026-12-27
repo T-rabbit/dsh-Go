@@ -53,7 +53,7 @@ const ctx = {
   modal(content, className = '') { return openModal(content, className); },
   onModel(listener) { modelListeners.add(listener); return () => modelListeners.delete(listener); },
   openSide(roomId, onRecipient) { return openSide(ctx, roomId, onRecipient); },
-  openNew(roomId) { return openNew(ctx, roomId); },
+  openNew(roomId, opts) { return openNew(ctx, roomId, opts); },
   openSeat(roomId, seatId) { return openSeat(ctx, roomId, seatId); },
   setStyle(next) { style = next; ctx.style = next; writeTalkStyle(next); rerender(); },
   async pickFiles(files) {
