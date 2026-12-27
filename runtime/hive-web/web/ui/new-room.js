@@ -38,7 +38,7 @@ export function openNew(ctx, roomId, opts = {}) {
   const adding = Boolean(roomId);
   const currentRoom = adding ? (ctx.model?.rooms ?? []).find((item) => item.id === roomId) : null;
   const root = el('div', 'hw-new-room');
-  const title = el('h2', '', adding ? L(ctx, 'roomAddMember') : L(ctx, 'hiveNewRoom'));
+  const title = adding ? L(ctx, 'roomAddMember') : L(ctx, 'hiveNewRoom');
   const text = el('textarea', 'hw-new-prompt');
   text.id = 'hive-new-prompt'; text.name = 'text';
   text.rows = 3; text.placeholder = L(ctx, 'hiveNewRoomHint');
@@ -249,8 +249,7 @@ export function openNew(ctx, roomId, opts = {}) {
     sessionBox.append(row);
   }
 
-  root.append(title);
-  if (!adding) root.append(el('label', 'hw-field-label', L(ctx, 'hiveNewRoomHint')), text);
+  if (!adding) root.append(el('label', { class: 'hw-field-label', for: text.id }, L(ctx, 'hiveNewRoomHint')), text);
   root.append(el('h3', 'hw-new-subtitle', L(ctx, 'hiveNewRoomWho')), limit, choices);
   if (sessions.length) root.append(el('details', 'hw-new-existing', el('summary', '', TR(ctx, '拉入已有会话', 'Add existing sessions')), sessionBox));
   if (!adding) {
@@ -338,7 +337,7 @@ export function openNew(ctx, roomId, opts = {}) {
   paintChoices(); paintFirst();
   let closed = false;
   const off = adding ? ctx.onModel?.(updateLimit) : null;
-  const close = ctx.modal(root, 'hw-new-modal', () => { closed = true; off?.(); });
+  const close = ctx.modal(root, 'hw-new-modal', () => { closed = true; off?.(); }, title);
   void loadModelOptions().then((catalog) => {
     modelCatalog = catalog;
     for (const item of renderedControls) {

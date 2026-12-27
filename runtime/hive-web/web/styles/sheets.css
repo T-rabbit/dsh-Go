@@ -4,8 +4,7 @@
 .hw-side-sheet { display: flex; flex-direction: column; height: 100%; }
 .hw-side-head { flex: none; padding: 20px 64px 12px 20px; border-bottom: 1px solid var(--line); }
 .hw-side-heading { flex: 1; min-width: 0; }
-.hw-side-heading h2, .hw-new-room h2, .hw-seat-config h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
-.hw-side-heading h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; overflow: hidden; }
+.hw-side-heading h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; overflow: hidden; }
 .hw-side-heading p { margin: 4px 0 0; }
 .hw-side-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 0 calc(20px + var(--safe-bottom, 0px)); }
 .hw-side-scroll, .hw-member-row, .hw-member-main, .hw-member-name, .hw-file-row, .hw-digest-text {
@@ -51,7 +50,7 @@
 .hw-chron-lines { display: grid; gap: 4px; margin-top: 5px; font-size: 13px; line-height: 1.4; }
 .hw-chron-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hw-chron-line-more { color: var(--muted); }.hw-chron-gap { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; min-height: 28px; }.hw-chron-gap-rail { width: 14px; height: 25px; margin-left: 0; border-left: 1px dashed var(--line); }.hw-chron-more { margin-left: 22px; border: 0; background: none; color: var(--accent); padding: 8px; }
-.hw-new-room, .hw-seat-config { padding: 22px 20px calc(18px + var(--safe-bottom, 0px)); max-height: min(88dvh, 760px, calc(var(--app-h, 100dvh) - 16px)); overflow: auto; }
+.hw-new-room, .hw-seat-config { padding: 0 20px calc(18px + var(--safe-bottom, 0px)); }
 .hw-new-choice label { display: flex; align-items: center; flex: 1; gap: 10px; min-width: 0; min-height: 44px; }
 .hw-new-name { display: inline-flex; align-items: center; gap: 8px; }
 .hw-new-choice span, .hw-session-choice span { overflow-wrap: anywhere; min-width: 0; }
@@ -98,8 +97,8 @@
 .hw-dir-chip { padding: 5px 10px; min-height: 30px; border: 1px solid var(--line); border-radius: var(--radius-pill, 999px); background: var(--soft); color: var(--ink); font-size: 12px; cursor: pointer; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hw-dir-chip.is-active { border-color: var(--accent); color: var(--accent); background: var(--surface); font-weight: 600; }
 .hw-dir-modal { width: min(94vw, 520px); max-width: 520px; padding: 0; }
-.hw-dir-browser { display: flex; flex-direction: column; gap: 10px; padding: 20px 18px calc(16px + var(--safe-bottom, 0px)); max-height: min(86dvh, 680px); color: var(--ink); background: var(--surface); box-sizing: border-box; }
-.hw-dir-browser h2 { margin: 0; font-size: 18px; letter-spacing: -.01em; }
+.hw-dir-browser { display: flex; flex-direction: column; gap: 10px; padding: 12px 18px calc(16px + var(--safe-bottom, 0px)); max-height: 680px; color: var(--ink); background: var(--surface); box-sizing: border-box; }
+.hw-dir-browser > :not(.hw-dir-list) { flex: none; }
 .hw-dir-current { display: block; padding: 7px 10px; border-radius: var(--radius-sm, 9px); background: var(--soft); color: var(--muted); font: 12px var(--font-mono, monospace); overflow-wrap: anywhere; }
 .hw-dir-presets { display: flex; flex-wrap: wrap; gap: 6px; }
 .hw-dir-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; font-size: 12px; color: var(--muted); }
@@ -136,6 +135,11 @@
 }
 :root.is-kb .hw-new-room, :root.is-kb .hw-seat-config { padding-bottom: 18px; }
 :root.is-kb .hw-modal :is(input, textarea) { scroll-margin-block: 8px; }
+/* The keyboard header is one touch target tall. Leave room for both scroll margins. */
+:root.is-kb .hw-modal textarea.hw-new-prompt {
+  min-height: var(--touch); max-height: max(var(--touch), var(--modal-max-height) - var(--touch) - 12px);
+  scroll-margin-block: 4px 8px; padding-block: 8px;
+}
 :root.is-kb .hw-login {
   position: fixed; inset: var(--app-top, 0px) 0 var(--kb-inset, 0px); margin: auto;
   height: max-content; max-height: calc(var(--app-h, 100dvh) - 16px); overflow-y: auto; padding-block: 12px;

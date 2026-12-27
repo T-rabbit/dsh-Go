@@ -1,5 +1,5 @@
 # OpenResty (.28) → hive-web (:5095) 参考配置
-# 模板，阶段 2 不安装。放入 .28 的 conf.d/ 后 reload 即可。
+# 此处以 .28 为例，按实际环境替换证书和站点配置，检查通过后重载。
 # 关键：Host 必须是 hive.cucc.734000.xyz:2083（与 HIVE_WEB_ALLOWED_ORIGINS 精确一致）；
 #       X-Forwarded-For 只供日志，hive-web 绝不用它判权（.28 是 trusted proxy，强制 Token/Cookie）。
 

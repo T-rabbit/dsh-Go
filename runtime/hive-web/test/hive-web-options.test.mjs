@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request as httpRequest } from 'node:http';
 import { test } from 'node:test';
+import { agySuiteFromEnv } from '../src/agent-host.js';
 import {
   createOptionsProvider,
   formatAgyModelData,
@@ -201,6 +202,117 @@ model = "ignored-in-table"
     defaultModel: 'gpt-6.3-astra',
     defaultEffort: 'high',
   });
+});
+
+async function modelFixture(t) {
+  const root = await mkdtemp(join(tmpdir(), 'hive-models-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return { env: {}, probeUpstream: false, dshPatchPath: join(root, 'missing.yml'),
+    codexConfigPath: join(root, 'config.toml'), agyGeminiRoot: root };
+}
+
+async function mockDaemon(root, port) {
+  const dir = join(root, 'antigravity', 'daemon');
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, 'hub_' + port + '.json'), JSON.stringify({ pid: 1, httpPort: port, csrfToken: 'fixture' }));
+}
+
+const agyModels = model => ({ clientModelConfigs: [{ label: model, modelOrAlias: { model } }] });
+
+test('five cold reads share one load, a refresh skips the five-second cache and the TTL restarts', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 10000 });
+  const opts = await modelFixture(t);
+  let loads = 0;
+  const provider = createOptionsProvider({ ...opts, upstream: () => { loads++; return null; } });
+  const batch = async (refresh = false) => {
+    const results = await Promise.all(Array.from({ length: 5 }, () => provider.getModels({ refresh })));
+    assert.equal(new Set(results).size, 1);
+    return results[0];
+  };
+  await writeFile(opts.codexConfigPath, 'model = "first"');
+  const first = await batch();
+  assert.equal(first.agents.codex.defaultModel, 'first');
+  assert.equal(loads, 1);
+  await writeFile(opts.codexConfigPath, 'model = "second"');
+  t.mock.timers.tick(4500);
+  assert.equal(await batch(), first);
+  const fresh = await batch(true);
+  assert.equal(fresh.agents.codex.defaultModel, 'second');
+  assert.equal(loads, 2);
+  t.mock.timers.tick(4999);
+  assert.equal(await batch(), fresh);
+  t.mock.timers.tick(1);
+  assert.notEqual(await batch(), fresh);
+  assert.equal(loads, 3);
+});
+
+test('a forced refresh wins over a slower cold read and concurrent callers share the refresh', async t => {
+  const opts = await modelFixture(t);
+  await mockDaemon(opts.agyGeminiRoot, 1234);
+  const entered = Promise.withResolvers();
+  const slow = Promise.withResolvers();
+  let loads = 0;
+  const provider = createOptionsProvider({ ...opts, agyTransport: () => {
+    if (++loads === 1) { entered.resolve(); return slow.promise; }
+    return agyModels('new');
+  } });
+  const old = provider.getModels();
+  await entered.promise;
+  const [fresh, joined] = await Promise.all([provider.getModels({ refresh: true }), provider.getModels()]);
+  assert.equal(fresh, joined);
+  assert.equal(fresh.agents['acp:agy'].defaultModel, 'new');
+  slow.resolve(agyModels('old'));
+  assert.equal((await old).agents['acp:agy'].defaultModel, 'old');
+  assert.equal(await provider.getModels(), fresh);
+  assert.equal(loads, 2);
+});
+
+test('a failed batch releases all readers, including after a forced refresh', async t => {
+  const opts = await modelFixture(t);
+  let fail = true, reads = 0;
+  const env = { get CODEX_CONFIG_TOML() {
+    reads++;
+    if (fail) throw new Error('model configuration unavailable');
+    return opts.codexConfigPath;
+  } };
+  await writeFile(opts.codexConfigPath, 'model = "working"');
+  const provider = createOptionsProvider({ ...opts, env, codexConfigPath: undefined });
+  for (const refresh of [false, true]) {
+    fail = true;
+    const before = reads;
+    const requests = Array.from({ length: 5 }, () => provider.getModels({ refresh }));
+    await Promise.all(requests.map(job => assert.rejects(job, /configuration unavailable/)));
+    assert.equal(reads, before + 1);
+    fail = false;
+    const result = await provider.getModels();
+    assert.equal(result.agents.codex.defaultModel, 'working');
+    assert.equal(await provider.getModels(), result);
+    assert.equal(reads, before + 2);
+  }
+});
+
+test('discovery and the embedded driver use HIVE_WEB_AGY_* before legacy aliases', async t => {
+  const opts = await modelFixture(t);
+  const legacy = join(opts.agyGeminiRoot, 'legacy');
+  const preferred = join(opts.agyGeminiRoot, 'preferred');
+  await mockDaemon(legacy, 1234);
+  await mockDaemon(preferred, 5678);
+  const aliases = { AGY_GEMINI_ROOT: legacy, AGY_CONTAINER: 'legacy' };
+  for (const [env, geminiRoot, container, port] of [
+    [aliases, legacy, 'legacy', 1234],
+    [{ ...aliases, HIVE_WEB_AGY_GEMINI_ROOT: '', HIVE_WEB_AGY_CONTAINER: '' }, legacy, 'legacy', 1234],
+    [{ ...aliases, HIVE_WEB_AGY_GEMINI_ROOT: preferred, HIVE_WEB_AGY_CONTAINER: 'primary' }, preferred, 'primary', 5678],
+  ]) {
+    const driver = agySuiteFromEnv(env);
+    assert.equal(driver.geminiRoot, geminiRoot);
+    assert.equal(driver.container, container);
+    const probes = [];
+    const provider = createOptionsProvider({ ...opts, env, agyGeminiRoot: undefined,
+      agyTransport: call => { probes.push([call.container, call.hub.httpPort]); return agyModels('found'); } });
+    assert.equal((await provider.getModels()).agents['acp:agy'].defaultModel, 'found');
+    assert.deepEqual(probes, [[container, port]]);
+  }
+  assert.equal(agySuiteFromEnv({ HIVE_WEB_AGY_DISABLE: '1' }), undefined);
 });
 
 test('listDirectory lists only folders, handles dotfiles, presets, and rejects invalid paths', async (t) => {

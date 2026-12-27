@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
@@ -75,21 +76,29 @@ export async function startServer({ config, token, upstream, webRoot = DEFAULT_W
     if (pathname.includes('\\') || pathname.includes('\0') || pathname.includes('//')) return sendError(res, 404, 'not-found', 'no such file');
     const segments = pathname.split('/').filter(Boolean);
     if (segments.some(segment => segment === '..' || segment === '.')) return sendError(res, 404, 'not-found', 'no such file');
-    if (!segments.length || pathname === '/hive') segments.splice(0, segments.length, 'index.html');
-    else if (pathname.endsWith('/')) segments.push('index.html');
-    const file = resolve(root, ...segments);
+    // Room and session identifiers can contain dots or an encoded separator.
+    if (!segments.length || pathname === '/hive' || pathname.startsWith('/room/') || pathname.startsWith('/session/')) {
+      segments.splice(0, segments.length, 'index.html');
+    } else if (pathname.endsWith('/')) segments.push('index.html');
+    let file = resolve(root, ...segments);
     if (file !== root && !file.startsWith(root + sep)) return sendError(res, 404, 'not-found', 'no such file');
     let bytes;
     try { bytes = await readFile(file); }
     catch (error) {
       if (error.code !== 'ENOENT') throw error;
       if (/\.[^/]+$/.test(pathname)) return sendError(res, 404, 'not-found', 'no such file');
-      try { bytes = await readFile(resolve(root, 'index.html')); } catch { return sendError(res, 404, 'not-found', 'no such file'); }
+      file = resolve(root, 'index.html');
+      try { bytes = await readFile(file); } catch { return sendError(res, 404, 'not-found', 'no such file'); }
     }
-    res.writeHead(200, {
+    // Validate the actual bytes, including same-size edits and the SPA fallback.
+    const tag = '"' + createHash('sha256').update(bytes).digest('base64url') + '"';
+    const headers = {
       ...COMMON, 'content-type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
-      'content-length': bytes.length, 'cache-control': 'no-cache', 'content-security-policy': CSP,
-    });
+      etag: 'W/' + tag, 'cache-control': 'no-cache', 'content-security-policy': CSP,
+    };
+    const match = req.headers['if-none-match']?.split(',').some(value => ['*', tag, headers.etag].includes(value.trim()));
+    if (match) return res.writeHead(304, headers).end();
+    res.writeHead(200, { ...headers, 'content-length': bytes.length });
     res.end(req.method === 'HEAD' ? undefined : bytes);
   }
 

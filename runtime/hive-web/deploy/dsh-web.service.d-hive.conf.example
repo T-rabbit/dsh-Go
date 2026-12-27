@@ -1,6 +1,6 @@
 # /etc/systemd/system/dsh-web.service.d/loopback-bind.conf 的“加 --patch”参考
-# 阶段 2 不修改 dsh-web.service（会中断当前会话），只在安全窗口由验收方执行。
-# 先：hive-web 启动并已写出 /root/.dsh-go/agents/dsh/hive.yml（webHive.start() 生成）。
+# 重启 dsh-web.service 会中断当前会话，请单独安排维护窗口。
+# 先确认管理该目录的 Agent Host 已生成 /root/.dsh-go/agents/dsh/hive.yml。
 # 验证：dsh --profile web --patch /root/.dsh-go/agents/dsh/hive.yml --dump-config
 # --patch 必须在 --profile web 之后、--host 之前（顺序错了 dsh 会当 app 参数）：
 # 改完执行 systemctl daemon-reload && systemctl restart dsh-web.service

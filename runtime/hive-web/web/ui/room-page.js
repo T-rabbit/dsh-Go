@@ -98,10 +98,11 @@ export function mountRoom(root, ctx, roomId) {
   function openBoard() {
     const wrap = el('div', 'rm-board-modal');
     const modalBoardInst = createRoomBoard(ctx, roomId, { answer });
+    modalBoardInst.el.querySelector('.rm-board-title').remove();
     wrap.append(modalBoardInst.el);
     if (model) modalBoardInst.update(model);
     modalBoard = modalBoardInst;
-    if (typeof ctx.modal === 'function') ctx.modal(wrap, 'rm-board-modal-dialog');
+    if (typeof ctx.modal === 'function') ctx.modal(wrap, 'rm-board-modal-dialog', () => { modalBoard = null; }, L(ctx, 'roomBoard'));
     else wrap.remove();
   }
 

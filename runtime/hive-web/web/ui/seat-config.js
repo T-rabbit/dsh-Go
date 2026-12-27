@@ -10,6 +10,7 @@ export function openSeat(ctx, roomId, seatId) {
   const seat = (room?.seats ?? []).find((item) => item.id === seatId);
   if (!seat) return () => {};
   const root = el('div', 'hw-seat-config');
+  const title = L(ctx, 'roomSeatConfigureTitle', { name: seatName(seat) });
   const name = el('input', 'hw-input'); name.value = valueOf(seat, 'name'); name.placeholder = seatName(seat);
   const modelEffort = createModelEffortControls(ctx, {
     agentId: seat.agent,
@@ -43,7 +44,6 @@ export function openSeat(ctx, roomId, seatId) {
   cwdLabel.htmlFor = 'hive-seat-cwd';
 
   root.append(
-    el('h2', '', L(ctx, 'roomSeatConfigureTitle', { name: seatName(seat) })),
     field(L(ctx, 'roomMemberNameLabel'), name),
     modelEffort.el,
     field(TR(ctx, '权限', 'Permissions'), mode),
@@ -68,7 +68,7 @@ export function openSeat(ctx, roomId, seatId) {
   const remove = button(L(ctx, 'roomSeatRemove'), () => submit('room-seat-remove'), 'danger');
   actions.append(save, remove);
   root.append(actions);
-  const close = ctx.modal(root, 'hw-seat-modal');
+  const close = ctx.modal(root, 'hw-seat-modal', undefined, title);
   void loadModelOptions().then((catalog) => modelEffort.updateCatalog(catalog));
   return close;
 }

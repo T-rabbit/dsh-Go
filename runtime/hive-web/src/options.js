@@ -6,6 +6,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { discover } from './agy-suite/discover.js';
+import { agyLocation } from './config.js';
 
 const CACHE_TTL_MS = 5_000;
 const MAX_DIR_ENTRIES = 200;
@@ -718,6 +719,7 @@ export function createOptionsProvider({
   probeUpstream = true,
 } = {}) {
   let cache = null;
+  let pending = null;
   let dshCookieCache = null;
 
   const resolveUpstream = () => {
@@ -819,8 +821,9 @@ export function createOptionsProvider({
   }
 
   async function loadAgy() {
-    const geminiRoot = agyGeminiRoot ?? env.AGY_GEMINI_ROOT ?? '/root/workspace/agy-web-suite/data/gemini';
-    const container = agyContainer ?? env.AGY_CONTAINER ?? 'antigravity-web-suite';
+    const defaults = agyLocation(env);
+    const geminiRoot = agyGeminiRoot ?? defaults.geminiRoot;
+    const container = agyContainer ?? defaults.container;
     try {
       const { rows } = await discover(geminiRoot, (hub) => agyTransport({ container, hub }));
       const formatted = formatAgyModelData(rows);
@@ -840,10 +843,7 @@ export function createOptionsProvider({
     }
   }
 
-  async function getModels({ refresh = false } = {}) {
-    const now = Date.now();
-    if (!refresh && cache && now - cache.updatedAt < CACHE_TTL_MS) return cache;
-
+  async function loadModels() {
     const target = resolveUpstream();
     const [dsh, codex, agy, liveCaps] = await Promise.all([
       loadDsh(target),
@@ -874,8 +874,24 @@ export function createOptionsProvider({
       agents[backendId] = { defaultModel, defaultEffort, models: mergedModels, efforts };
     }
 
-    cache = { agents, updatedAt: Date.now() };
-    return cache;
+    return { agents, updatedAt: Date.now() };
+  }
+
+  async function getModels({ refresh = false } = {}) {
+    if (pending && (!refresh || pending.refresh)) return pending.promise;
+    if (!refresh && cache && Date.now() - cache.updatedAt < CACHE_TTL_MS) return cache;
+
+    // A forced refresh supersedes an older ordinary read, even if that read finishes last.
+    cache = null;
+    const request = { refresh, promise: loadModels() };
+    pending = request;
+    try {
+      const result = await request.promise;
+      if (pending === request) cache = result;
+      return result;
+    } finally {
+      if (pending === request) pending = null;
+    }
   }
 
   function getDirs(requestedPath = '', opts = {}) {

@@ -375,6 +375,35 @@ test('the side sheet keeps expansion and scroll, then closes before navigation o
   assert.match(css, /\.hw-member-row, \.hw-member-main, \.hw-member-name, \.hw-file-row[^{]*\{[^}]*min-width: 0; max-width: 100%; overflow-wrap: anywhere;/);
 });
 
+test('form dialogs keep their sole close target in a header outside the scrolling fields', async t => {
+  const { ctx } = fixture(t);
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ agents: {}, path: '/', entries: [] }));
+  const titles = [];
+  ctx.modal = (body, name, onClose, title) => {
+    assert.equal(body.querySelector('h2'), null);
+    assert.equal(body.querySelector('.hw-modal-close'), null);
+    assert.ok(body.querySelector('input'));
+    titles.push([name, title]);
+    return () => onClose?.();
+  };
+  openNew(ctx)();
+  openNew(ctx, 'r')();
+  openSeat(ctx, 'r', 's')();
+  openDirBrowser(ctx)();
+  await settle();
+  assert.deepEqual(titles, [
+    ['hw-new-modal', 'hiveNewRoom'], ['hw-new-modal', 'roomAddMember'],
+    ['hw-seat-modal', 'roomSeatConfigureTitle'], ['hw-dir-modal', '选择工作目录'],
+  ]);
+  assert.match(src('main.js'), /dialog\.append\(el\('header', 'hw-form-head', .*closer\), content\)/);
+  const css = src('styles/shell.css');
+  assert.match(css, /\.hw-form-modal\[open\] \{[^}]*display: flex; flex-direction: column;/);
+  assert.match(css, /\.hw-form-head \{[^}]*flex: none;/);
+  assert.match(css, /\.hw-form-head \.hw-modal-close \{[^}]*position: static;/);
+  assert.match(css, /\.hw-form-body \{[^}]*flex: 1 1 auto; min-height: 0; overflow: auto;/);
+  assert.match(src('styles/sheets.css'), /textarea\.hw-new-prompt \{[^}]*max-height: [^;]*var\(--modal-max-height\) - var\(--touch\)/);
+});
+
 test('modal cleanup is shared by native close, cancel, backdrop, button and routing', () => {
   const main = src('main.js');
   assert.match(main, /if \(!openModals\.delete\(close\)\) return;[^}]*onClose\?\.\(\)/);

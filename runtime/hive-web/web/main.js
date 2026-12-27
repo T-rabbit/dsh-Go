@@ -1,6 +1,7 @@
 // Hive Web app shell: auth gate → channel → raw feed store → routes → top bar.
 // Everything is native ES modules. No HTML strings, no inline script/style.
 import { el, button, icon } from './lib/dom.js';
+import { parseRoute as parseHash, routeHash } from './lib/route.js';
 import { HiveChannel } from './lib/state/channel.js';
 import { buildModel } from './lib/state/hive-model.js';
 import { nextTheme, readFront, writeFront } from './lib/state/hive-front.js';
@@ -203,14 +204,6 @@ app.replaceChildren(shell);
 let currentView = null;
 let currentRoute = null;
 
-function parseHash() {
-  const raw = decodeURIComponent((location.hash || '').replace(/^#/, '')) || '/hive';
-  const parts = raw.split('/').filter(Boolean);
-  if (parts[0] === 'room' && parts[1]) return { name: 'room', id: parts[1] };
-  if (parts[0] === 'session' && parts[1]) return { name: 'session', key: parts.slice(1).join('/') };
-  return { name: 'hive' };
-}
-
 function rerender() {
   currentView?.destroy?.();
   currentView = null;
@@ -227,11 +220,7 @@ function rerender() {
   updateTop();
 }
 
-function go(to, id) {
-  if (to === 'room') location.hash = `#/room/${encodeURIComponent(id)}`;
-  else if (to === 'session') location.hash = `#/session/${encodeURIComponent(id)}`;
-  else location.hash = '#/hive';
-}
+function go(to, id) { location.hash = routeHash(to, id); }
 
 function updateTheme() {
   if (theme === 'auto') document.documentElement.removeAttribute('data-theme');
@@ -318,13 +307,19 @@ function toast(text) {
   setTimeout(() => node.remove(), 2600);
 }
 
-function openModal(content, className = '', onClose) {
+function openModal(content, className = '', onClose, title) {
   const dialog = document.createElement('dialog');
   dialog.className = 'hw-modal' + (className ? ' ' + className : '');
   const closer = document.createElement('button');
   closer.type = 'button'; closer.className = 'hw-modal-close'; closer.setAttribute('aria-label', ctx.tr('关闭', 'Close'));
   closer.append(icon('close', 18));
-  dialog.append(closer, content);
+  if (title) {
+    // Keep the close target outside the scrollport when the keyboard pans a form.
+    dialog.classList.add('hw-form-modal');
+    dialog.setAttribute('aria-label', title);
+    content.classList.add('hw-form-body');
+    dialog.append(el('header', 'hw-form-head', el('h2', { title }, title), closer), content);
+  } else dialog.append(closer, content);
   const close = () => {
     // Native close events can arrive after a button, cancel or route change already cleaned up.
     if (!openModals.delete(close)) return;

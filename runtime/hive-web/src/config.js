@@ -5,6 +5,14 @@ import { resolve } from 'node:path';
 const OPTIONS = ['--host', '--port', '--data-root', '--public-origin', '--trusted-proxy'];
 const DEFAULTS = ['192.168.8.31', 'localhost', '127.0.0.1'];
 
+/** Both model discovery and the embedded driver must address the same AGY suite. */
+export function agyLocation(env) {
+  return {
+    geminiRoot: env.HIVE_WEB_AGY_GEMINI_ROOT || env.AGY_GEMINI_ROOT || '/root/workspace/agy-web-suite/data/gemini',
+    container: env.HIVE_WEB_AGY_CONTAINER || env.AGY_CONTAINER || 'antigravity-web-suite',
+  };
+}
+
 function parseOrigins(text) {
   const values = Array.isArray(text) ? text : text.trim().startsWith('[') ? JSON.parse(text) : text.split(/[\s,]+/);
   return [...new Set(values.filter(Boolean).map(value => {

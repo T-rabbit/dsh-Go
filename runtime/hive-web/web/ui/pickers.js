@@ -93,7 +93,7 @@ export function collectRecentCwds(model) {
 /** Opens an interactive folder browser modal backed by GET /api/options/dirs. */
 export function openDirBrowser(ctx, { initialPath = '', onPick } = {}) {
   const box = el('div', 'hw-dir-browser');
-  const title = el('h2', '', TR(ctx, '选择工作目录', 'Choose working directory'));
+  const title = TR(ctx, '选择工作目录', 'Choose working directory');
   const currentCode = el('code', 'hw-dir-current', initialPath || '…');
   const presetsRow = el('div', 'hw-dir-presets');
   const crumbsRow = el('div', 'hw-dir-crumbs');
@@ -120,7 +120,7 @@ export function openDirBrowser(ctx, { initialPath = '', onPick } = {}) {
   }, 'primary');
   footer.append(button(TR(ctx, '取消', 'Cancel'), () => close()), pickBtn);
 
-  box.append(title, currentCode, presetsRow, crumbsRow, toolbar, list, footer);
+  box.append(currentCode, presetsRow, crumbsRow, toolbar, list, footer);
 
   const renderPresets = () => {
     presetsRow.replaceChildren();
@@ -213,7 +213,7 @@ export function openDirBrowser(ctx, { initialPath = '', onPick } = {}) {
   filter.addEventListener('input', renderList);
   hiddenToggle.addEventListener('change', () => void load(state.path));
 
-  close = ctx.modal(box, 'hw-dir-modal', () => { reqSeq++; });
+  close = ctx.modal(box, 'hw-dir-modal', () => { reqSeq++; }, title);
   void load(initialPath || '');
   return close;
 }

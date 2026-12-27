@@ -1,6 +1,7 @@
 // hive-web's backend: the same AgentHub as `dsh-go-agents`, embedded on 127.0.0.1
 // with only this process's extra peer driver (Antigravity Web Suite) attached.
 import { startAgentHost } from '../../agent-host/lib/server.js';
+import { agyLocation } from './config.js';
 import { createAgyDriver } from './agy-suite/driver.js';
 
 /** Read the optional Antigravity Web Suite driver settings from the environment. */
@@ -8,8 +9,7 @@ export function agySuiteFromEnv(env = process.env) {
   if (env.HIVE_WEB_AGY_DISABLE === '1') return undefined;
   const poll = Number(env.HIVE_WEB_AGY_POLL_MS);
   return {
-    geminiRoot: env.HIVE_WEB_AGY_GEMINI_ROOT || '/root/workspace/agy-web-suite/data/gemini',
-    container: env.HIVE_WEB_AGY_CONTAINER || 'antigravity-web-suite',
+    ...agyLocation(env),
     ...(env.HIVE_WEB_AGY_PROJECT_ID ? { projectId: env.HIVE_WEB_AGY_PROJECT_ID } : {}),
     ...(Number.isFinite(poll) && poll >= 0 ? { pollMs: poll } : {}),
   };
