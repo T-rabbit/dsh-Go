@@ -418,10 +418,18 @@ export function createModelEffortControls(ctx, {
     return selEffort;
   };
 
+  const getModelLabel = () => {
+    const selModel = rawSelectedModel();
+    if (!selModel) return "";
+    if (customModelMode) return conciseModelId(selModel);
+    const entry = resolveModelAndEffort(modelsList(), selModel, "").entry;
+    return entry?.label || conciseModelId(selModel);
+  };
+
   const emit = () => {
     curModel = rawSelectedModel();
     curEffort = rawSelectedEffort();
-    onChange?.({ model: getModel(), effort: getEffort() });
+    onChange?.({ model: getModel(), effort: getEffort(), modelLabel: getModelLabel() });
   };
 
   const renderEfforts = () => {
@@ -616,5 +624,6 @@ export function createModelEffortControls(ctx, {
     updateCatalog,
     getModel,
     getEffort,
+    getModelLabel,
   };
 }

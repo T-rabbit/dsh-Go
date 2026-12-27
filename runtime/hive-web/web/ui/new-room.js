@@ -1,4 +1,4 @@
-import { el, button } from '../lib/dom.js';
+import { el, button, icon } from '../lib/dom.js';
 import { L, TR, agentName } from './room-chronicle.js';
 import { agentIcon } from '../lib/brand.js';
 import { collectRecentCwds, createDirPicker, createModelEffortControls, loadModelOptions } from './pickers.js';
@@ -44,10 +44,10 @@ export function openNew(ctx, roomId) {
   text.rows = 3; text.placeholder = L(ctx, 'hiveNewRoomHint');
   const choices = el('div', 'hw-new-choices');
   const picked = new Map();
-  const seatPrefs = new Map();
+  const seatPrefs = new Map(); // agentKey -> [{ name, model, effort, modelLabel }]
   const selectedSessions = new Set();
   let modelCatalog = null;
-  let renderedControls = [];
+  let renderedControls = []; // [{ control, pref }]
   let mode = 'split';
   const dirPicker = createDirPicker(ctx, {
     id: 'hive-new-cwd',
@@ -62,13 +62,54 @@ export function openNew(ctx, roomId) {
   const agents = allAgents(ctx.model ?? {});
   let sessionIndex = 0;
 
-  const prefOf = (key) => {
-    let pref = seatPrefs.get(key);
-    if (!pref) {
-      pref = { model: '', effort: '' };
-      seatPrefs.set(key, pref);
+  const ensureSeats = (key, count) => {
+    let list = seatPrefs.get(key);
+    if (!list) {
+      list = [];
+      seatPrefs.set(key, list);
     }
-    return pref;
+    while (list.length < count) {
+      list.push({ name: '', model: '', effort: '', modelLabel: '' });
+    }
+    if (list.length > count) list.length = count;
+    return list;
+  };
+
+  const totalPicked = () => [...picked.values()].reduce((a, b) => a + b, 0);
+
+  const chosenMembers = () => [...picked.entries()].flatMap(([key, count]) => {
+    const i = key.indexOf('/');
+    const host = i >= 0 ? key.slice(0, i) : '';
+    const id = i >= 0 ? key.slice(i + 1) : key;
+    const agent = agents.find((row) => row.id === id && String(row.host ?? '') === host) ?? agents.find((row) => row.id === id);
+    const baseLabel = labelOf(agent ?? { id });
+    const list = ensureSeats(key, count);
+    return list.map((pref, seatIdx) => {
+      const trimmedName = pref.name.trim();
+      const displayName = trimmedName || (count > 1 ? `${baseLabel} #${seatIdx + 1}` : baseLabel);
+      const firstLabel = pref.modelLabel ? `${displayName} · ${pref.modelLabel}` : displayName;
+      return {
+        agent: agent?.id ?? id,
+        host,
+        label: baseLabel,
+        displayName,
+        firstLabel,
+        name: trimmedName || undefined,
+        model: pref.model || undefined,
+        effort: pref.effort || undefined,
+      };
+    });
+  });
+
+  const paintFirst = () => {
+    const prevIndex = first.selectedIndex;
+    const members = chosenMembers();
+    first.replaceChildren();
+    for (const member of members) first.append(el('option', '', member.firstLabel));
+    if (members.length) {
+      first.selectedIndex = prevIndex >= 0 && prevIndex < members.length ? prevIndex : 0;
+    }
+    first.disabled = mode === 'each' || members.length < 2;
   };
 
   const paintChoices = () => {
@@ -77,60 +118,109 @@ export function openNew(ctx, roomId) {
     agents.forEach((agent, index) => {
       const key = `${agent.host ?? ''}/${agent.id}`;
       const count = picked.get(key) ?? 0;
+      const baseLabel = labelOf(agent);
       const row = el('div', 'hw-new-choice');
       const id = `hive-new-agent-${index}`;
       const check = el('input');
       check.type = 'checkbox'; check.id = id; check.name = 'hive-new-agent'; check.value = key; check.checked = count > 0;
-      check.addEventListener('change', () => { if (check.checked) picked.set(key, Math.max(1, count)); else picked.delete(key); paintChoices(); paintFirst(); });
-      const name = el('span', 'hw-new-name', agentIcon(agent.id, 22), labelOf(agent));
+      check.addEventListener('change', () => {
+        if (check.checked) {
+          const next = Math.max(1, count);
+          picked.set(key, next);
+          ensureSeats(key, next);
+        } else {
+          picked.delete(key);
+        }
+        paintChoices();
+        paintFirst();
+      });
+      const name = el('span', 'hw-new-name', agentIcon(agent.id, 22), baseLabel);
       const nameLabel = el('label', '', name);
       nameLabel.htmlFor = id;
-      const plus = button('＋', () => { if (([...picked.values()].reduce((a, b) => a + b, 0)) < MAX) picked.set(key, count + 1); paintChoices(); paintFirst(); }, 'icon-btn');
+      const plus = button('＋', () => {
+        if (totalPicked() < MAX) {
+          const next = count + 1;
+          picked.set(key, next);
+          ensureSeats(key, next);
+        }
+        paintChoices();
+        paintFirst();
+      }, 'icon-btn');
       plus.setAttribute('aria-label', TR(ctx, '再加一个席位', 'Add another seat'));
-      const minus = button('−', () => { if (count <= 1) picked.delete(key); else picked.set(key, count - 1); paintChoices(); paintFirst(); }, 'icon-btn');
+      const minus = button('−', () => {
+        if (count <= 1) {
+          picked.delete(key);
+        } else {
+          const next = count - 1;
+          picked.set(key, next);
+          ensureSeats(key, next);
+        }
+        paintChoices();
+        paintFirst();
+      }, 'icon-btn');
       minus.setAttribute('aria-label', TR(ctx, '减少一个席位', 'Remove one seat'));
       row.append(check, nameLabel, ...(count > 1 ? [el('small', 'muted', `×${count}`)] : []), minus, plus);
       choices.append(row);
 
       if (count > 0) {
-        const pref = prefOf(key);
-        const controls = createModelEffortControls(ctx, {
-          agentId: agent.id,
-          modelValue: pref.model,
-          effortValue: pref.effort,
-          compact: true,
-          onChange: ({ model, effort }) => {
-            pref.model = model;
-            pref.effort = effort;
-          },
+        const list = ensureSeats(key, count);
+        const seatsWrap = el('div', 'hw-new-seats');
+        list.forEach((seatPref, seatIdx) => {
+          const card = el('div', 'hw-new-seat-card');
+          const head = el('div', 'hw-seat-card-head');
+          if (count > 1) {
+            head.append(el('span', 'hw-seat-card-idx', `#${seatIdx + 1}`));
+          }
+          const nameInput = el('input', 'hw-input hw-seat-name-input');
+          nameInput.type = 'text';
+          nameInput.value = seatPref.name;
+          nameInput.maxLength = 64;
+          nameInput.placeholder = count > 1
+            ? TR(ctx, `起个名字（默认 ${baseLabel} #${seatIdx + 1}）`, `Name (default ${baseLabel} #${seatIdx + 1})`)
+            : TR(ctx, `起个名字（可选，默认 ${baseLabel}）`, `Name (optional, default ${baseLabel})`);
+          nameInput.setAttribute('aria-label', TR(ctx, `${baseLabel} 席位 #${seatIdx + 1} 名字`, `${baseLabel} seat #${seatIdx + 1} name`));
+          nameInput.addEventListener('input', () => {
+            seatPref.name = nameInput.value;
+            paintFirst();
+          });
+          head.append(nameInput);
+          if (count > 1) {
+            const delBtn = button(icon('close', 14), () => {
+              list.splice(seatIdx, 1);
+              if (list.length === 0) picked.delete(key);
+              else picked.set(key, list.length);
+              paintChoices();
+              paintFirst();
+            }, 'icon-btn hw-seat-card-del');
+            delBtn.setAttribute('aria-label', TR(ctx, `移除席位 #${seatIdx + 1}`, `Remove seat #${seatIdx + 1}`));
+            head.append(delBtn);
+          }
+
+          const controls = createModelEffortControls(ctx, {
+            agentId: agent.id,
+            modelValue: seatPref.model,
+            effortValue: seatPref.effort,
+            compact: true,
+            onChange: ({ model, effort, modelLabel }) => {
+              seatPref.model = model;
+              seatPref.effort = effort;
+              seatPref.modelLabel = modelLabel || '';
+              paintFirst();
+            },
+          });
+          if (modelCatalog) {
+            controls.updateCatalog(modelCatalog);
+            seatPref.modelLabel = controls.getModelLabel?.() || '';
+          }
+          renderedControls.push({ control: controls, pref: seatPref });
+          card.append(head, controls.el);
+          seatsWrap.append(card);
         });
-        if (modelCatalog) controls.updateCatalog(modelCatalog);
-        renderedControls.push(controls);
-        const optRow = el('div', 'hw-new-agent-opts', controls.el);
-        choices.append(optRow);
+        choices.append(seatsWrap);
       }
     });
   };
-  const chosenMembers = () => [...picked.entries()].flatMap(([key, count]) => {
-    const i = key.indexOf('/');
-    const host = i >= 0 ? key.slice(0, i) : '';
-    const id = i >= 0 ? key.slice(i + 1) : key;
-    const agent = agents.find((row) => row.id === id && String(row.host ?? '') === host) ?? agents.find((row) => row.id === id);
-    const pref = seatPrefs.get(key) ?? { model: '', effort: '' };
-    return Array.from({ length: count }, () => ({
-      agent: agent?.id ?? id,
-      host,
-      label: labelOf(agent ?? { id }),
-      model: pref.model || undefined,
-      effort: pref.effort || undefined,
-    }));
-  });
-  const paintFirst = () => {
-    const members = chosenMembers();
-    first.replaceChildren();
-    for (const member of members) first.append(el('option', '', member.label));
-    first.disabled = mode === 'each' || members.length < 2;
-  };
+
   const sessions = (ctx.model?.sessions ?? []).filter((session) => !session.room);
   for (const session of sessions) {
     const row = el('label', 'hw-session-choice');
@@ -164,6 +254,16 @@ export function openNew(ctx, roomId) {
   const actions = el('div', 'hw-sheet-actions');
   const submit = button(adding ? L(ctx, 'roomAddMemberAction') : L(ctx, 'hiveNewRoomStart'), async () => {
     const members = chosenMembers();
+    const seenNames = new Set();
+    for (const member of members) {
+      if (!member.name) continue;
+      const norm = member.name.toLowerCase();
+      if (seenNames.has(norm)) {
+        ctx.toast?.(TR(ctx, '成员名字不能重复，请修改后再创建', 'Member names must be unique'));
+        return;
+      }
+      seenNames.add(norm);
+    }
     const pickedCwd = dirPicker.getValue();
     let openedRoom = null;
     try {
@@ -171,6 +271,7 @@ export function openNew(ctx, roomId) {
         const specs = members.map((member) => ({
           agent: member.agent,
           mode: modeDefault(member.agent),
+          ...(member.name ? { name: member.name } : {}),
           ...(member.model ? { model: member.model } : {}),
           ...(member.effort ? { effort: member.effort } : {}),
           ...(pickedCwd ? { cwd: pickedCwd } : {}),
@@ -183,6 +284,7 @@ export function openNew(ctx, roomId) {
           agent: member.agent,
           mode: modeDefault(member.agent),
           first: mode === 'split' && index === Number(first.selectedIndex || 0),
+          ...(member.name ? { name: member.name } : {}),
           ...(member.model ? { model: member.model } : {}),
           ...(member.effort ? { effort: member.effort } : {}),
         }));
@@ -199,7 +301,11 @@ export function openNew(ctx, roomId) {
   const close = ctx.modal(root, 'hw-new-modal');
   void loadModelOptions().then((catalog) => {
     modelCatalog = catalog;
-    for (const control of renderedControls) control.updateCatalog(catalog);
+    for (const item of renderedControls) {
+      item.control.updateCatalog(catalog);
+      item.pref.modelLabel = item.control.getModelLabel?.() || '';
+    }
+    paintFirst();
   });
   return close;
 }

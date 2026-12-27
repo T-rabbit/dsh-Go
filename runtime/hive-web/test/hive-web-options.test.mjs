@@ -321,5 +321,9 @@ test('new-room.js and seat-config.js wire pickers.js without touching l10n keys'
   assert.match(pickers, /openDirBrowser/);
   assert.match(pickers, /effortModelMap/);
   assert.match(pickers, /optgroup/);
+  assert.match(pickers, /modelLabel/);
+  assert.match(newRoom, /hw-new-seat-card/);
+  assert.match(newRoom, /hw-seat-name-input/);
+  assert.match(newRoom, /成员名字不能重复/);
   assert.doesNotMatch(pickers, /style=/);
 });
