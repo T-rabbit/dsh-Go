@@ -15,7 +15,7 @@ function req(remoteAddress, headers = {}) {
   return { headers: { host: 'localhost:5095', ...headers }, socket: { remoteAddress } };
 }
 
-test('loadConfig: defaults are the four documented origins, port 5095 and .28 trusted', () => {
+test('loadConfig: defaults are the four documented origins, port 5095 and both proxy IPs trusted', () => {
   const config = loadConfig([], {});
   assert.equal(config.host, '0.0.0.0');
   assert.equal(config.port, 5095);
@@ -24,7 +24,7 @@ test('loadConfig: defaults are the four documented origins, port 5095 and .28 tr
   assert.deepEqual(config.allowedOrigins, [
     'http://192.168.8.31:5095', 'http://localhost:5095', 'http://127.0.0.1:5095', 'https://hive.cucc.734000.xyz:2083',
   ]);
-  assert.deepEqual(config.trustedProxies, ['192.168.8.28']);
+  assert.deepEqual(config.trustedProxies, ['192.168.8.28', '192.168.8.228']);
 });
 
 test('loadConfig: CLI flags, HIVE_WEB_* variables, and the bare ALLOWED_ORIGINS/TRUSTED_PROXIES aliases', () => {

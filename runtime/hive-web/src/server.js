@@ -2,9 +2,11 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createAuth } from './lan-auth.js';
+import { createAuth, normalizeAddress } from './lan-auth.js';
 import { AGENTS_CHANNEL, createProxy, isAgentPath } from './proxy.js';
 
+const LOGIN_WINDOW = 300_000;
+const LOGIN_LIMIT = 15;
 const DEFAULT_WEB_ROOT = fileURLToPath(new URL('../web/', import.meta.url));
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -46,11 +48,11 @@ function displayHost(address) {
 
 /**
  * The hive-web HTTP boundary: the same auth gate for static, API, and the agent-host reverse proxy.
- * `upstream` is the inner startAgentHost: { host, port, token } (127.0.0.1 and a freshly minted token).
+ * `upstream` is an embedded agent host or a synchronous resolver.
  */
 export async function startServer({ config, token, upstream, webRoot = DEFAULT_WEB_ROOT }) {
   if (!config || !upstream) throw new Error('startServer needs config and upstream');
-  if (!Number.isInteger(upstream.port) || !upstream.host || !upstream.token) throw new Error('upstream must be { host, port, token }');
+  const failures = new Map();
   let auth = createAuth({ ...config, token });
   const proxy = createProxy({ upstream });
   const sockets = new Set();
@@ -105,8 +107,22 @@ export async function startServer({ config, token, upstream, webRoot = DEFAULT_W
     }
     if (url.pathname === '/login' && req.method === 'GET') {
       if (!url.searchParams.has('token')) return serveStatic(req, res, url);
-      const login = auth.login(site, url.searchParams.get('token') ?? '');
-      if (!login) return sendError(res, 401, 'unauthorized', 'authentication required');
+      const peer = normalizeAddress(req.socket?.remoteAddress ?? '');
+      const now = Date.now();
+      const cutoff = now - LOGIN_WINDOW;
+      // Reinserting on failure keeps peers ordered by their most recent failure.
+      for (const [ip, times] of failures) {
+        if (times.at(-1) > cutoff) break;
+        failures.delete(ip);
+      }
+      const recent = failures.get(peer)?.filter(time => time > cutoff) ?? [];
+      if (recent.length >= LOGIN_LIMIT) return sendError(res, 429, 'rate-limited', 'too many failed attempts');
+      const login = auth.login(site, url.searchParams.get('token'));
+      failures.delete(peer);
+      if (!login) {
+        failures.set(peer, [...recent, now]);
+        return sendError(res, 401, 'unauthorized', 'authentication required');
+      }
       res.writeHead(303, {
         ...COMMON, location: new URL('/', site.origin).href, 'set-cookie': login.cookie,
         'cache-control': 'no-store', 'referrer-policy': 'no-referrer',

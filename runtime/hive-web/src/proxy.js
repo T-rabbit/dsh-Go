@@ -1,4 +1,6 @@
-import { request } from 'node:http';
+import { readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { request, validateHeaderValue } from 'node:http';
 import { acceptUpgrade } from '../../agent-host/lib/ws.js';
 
 export const AGENTS_ROOT = '/dsh-go/v1/agent-backends';
@@ -15,16 +17,52 @@ const collaboration = new Set([
   'room-seat-rebind', 'room-delete',
 ]);
 
+function checkedUpstream(target) {
+  const { host, port, token } = target ?? {};
+  if (typeof host !== 'string' || !host.trim() || !Number.isInteger(port) || port < 1 || port > 65535
+      || typeof token !== 'string' || !token.trim()) throw new Error('Invalid agent host upstream');
+  validateHeaderValue('authorization', token);
+  return target;
+}
+
+export function createHostJsonUpstream(dataRoot) {
+  const file = join(dataRoot, 'host.json');
+  let cache;
+  return () => {
+    try {
+      const { mtimeMs, size } = statSync(file);
+      if (cache?.mtimeMs === mtimeMs && cache.size === size) return cache.target;
+      const { url, token } = JSON.parse(readFileSync(file, 'utf8'));
+      const address = new URL(url);
+      if (address.protocol !== 'http:') throw new Error('Expected HTTP');
+      const host = address.hostname.replace(/^\[|\]$/g, '');
+      const target = checkedUpstream({ host, port: Number(address.port || 80), token });
+      cache = { mtimeMs, size, target };
+      return target;
+    } catch {
+      cache = undefined;
+      throw new Error('Missing or invalid host.json');
+    }
+  };
+}
+
 export function createProxy({ upstream }) {
   const open = new Set();
-  const authorization = `Bearer ${upstream.token}`;
-  const channel = `ws://${upstream.host}:${upstream.port}${AGENTS_CHANNEL}`;
+  if (typeof upstream !== 'function') checkedUpstream(upstream);
+  function resolveUpstream() {
+    if (typeof upstream !== 'function') return upstream;
+    try { return checkedUpstream(upstream()); }
+    catch { return null; }
+  }
 
   function http(req, res, url) {
     if (!isAgentPath(url.pathname) || !['GET', 'HEAD'].includes(req.method)) return res.writeHead(405).end();
+    const target = resolveUpstream();
+    if (!target) return res.writeHead(502).end();
+    const authorization = `Bearer ${target.token}`;
     url.searchParams.delete('token');
     const inner = request({
-      host: upstream.host, port: upstream.port, method: req.method, agent: false,
+      host: target.host, port: target.port, method: req.method, agent: false,
       path: url.pathname + url.search, headers: { authorization },
     }, response => {
       for (const name of ['content-type', 'content-length']) {
@@ -51,8 +89,16 @@ export function createProxy({ upstream }) {
     // Terminate both hops: the same parser sees Upgrade head, continuations and later TCP chunks.
     const client = acceptUpgrade(req, socket, head, { maxMessage: MAX_MESSAGE });
     if (!client) return;
+    const target = resolveUpstream();
+    if (!target) return client.close(1011, 'agent host unavailable');
+    const host = target.host.includes(':') ? `[${target.host}]` : target.host;
+    let inner;
+    try {
+      inner = new WebSocket(`ws://${host}:${target.port}${AGENTS_CHANNEL}`, {
+        headers: { authorization: `Bearer ${target.token}` },
+      });
+    } catch { return client.close(1011, 'agent host unavailable'); }
     socket.pause();
-    const inner = new WebSocket(channel, { headers: { authorization } });
     let early = [];
     const stop = () => { inner.close(); socket.destroy(); };
     const handle = { destroy: stop };

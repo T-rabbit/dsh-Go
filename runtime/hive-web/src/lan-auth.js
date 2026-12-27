@@ -2,6 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { BlockList, isIP } from 'node:net';
 
 // 100.64.0.0/10 (CGNAT) is deliberately absent: it is not a LAN address.
+const PROXY_HEADERS = ['x-forwarded-for', 'x-real-ip', 'forwarded', 'cf-connecting-ip'];
 const LAN = new BlockList();
 for (const [ip, bits] of [
   ['127.0.0.0', 8], ['10.0.0.0', 8], ['172.16.0.0', 12], ['192.168.0.0', 16],
@@ -95,7 +96,8 @@ export function createAuth({ allowedOrigins, publicOrigin, trustedProxies = [], 
     if (upgrade && origin === undefined && !bearerOk) return { ok: false, status: 403, code: 'forbidden-origin' };
     const session = sessionOf(req.headers.cookie, site);
     const address = normalizeAddress(req.socket?.remoteAddress ?? '');
-    const local = site.allowLan && !!address && !trusted(address) && isLanAddress(address);
+    const forwarded = PROXY_HEADERS.some(name => req.headers[name] !== undefined);
+    const local = site.allowLan && !forwarded && !!address && !trusted(address) && isLanAddress(address);
     const mode = bearerOk ? 'bearer' : session ? 'cookie' : local ? 'lan' : undefined;
     if (!mode) return { ok: false, status: 401, code: 'unauthorized' };
     return { ok: true, status: 200, mode, lan: local, site, session };
