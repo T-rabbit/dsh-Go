@@ -4,6 +4,7 @@ import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createAuth, normalizeAddress } from './lan-auth.js';
 import { AGENTS_CHANNEL, createProxy, isAgentPath } from './proxy.js';
+import { createOptionsProvider } from './options.js';
 
 const LOGIN_WINDOW = 300_000;
 const LOGIN_LIMIT = 15;
@@ -50,11 +51,12 @@ function displayHost(address) {
  * The hive-web HTTP boundary: the same auth gate for static, API, and the agent-host reverse proxy.
  * `upstream` is an embedded agent host or a synchronous resolver.
  */
-export async function startServer({ config, token, upstream, webRoot = DEFAULT_WEB_ROOT }) {
+export async function startServer({ config, token, upstream, webRoot = DEFAULT_WEB_ROOT, options }) {
   if (!config || !upstream) throw new Error('startServer needs config and upstream');
   const failures = new Map();
   let auth = createAuth({ ...config, token });
   const proxy = createProxy({ upstream });
+  const optionsProvider = options ?? createOptionsProvider({ upstream });
   const sockets = new Set();
   const root = resolve(webRoot);
 
@@ -139,6 +141,23 @@ export async function startServer({ config, token, upstream, webRoot = DEFAULT_W
 
     if (url.pathname === '/api/auth/status' && req.method === 'GET') {
       return sendJson(res, 200, { authenticated: true, mode: verdict.mode, lan: verdict.lan });
+    }
+    if (url.pathname === '/api/options/models') {
+      if (req.method !== 'GET') return sendError(res, 405, 'method-not-allowed', 'method not allowed');
+      const data = await optionsProvider.getModels({ refresh: url.searchParams.get('refresh') === '1' });
+      return sendJson(res, 200, data);
+    }
+    if (url.pathname === '/api/options/dirs') {
+      if (req.method !== 'GET') return sendError(res, 405, 'method-not-allowed', 'method not allowed');
+      try {
+        const data = await optionsProvider.getDirs(url.searchParams.get('path') || '', {
+          showHidden: url.searchParams.get('hidden') === '1',
+        });
+        return sendJson(res, 200, data);
+      } catch (err) {
+        if (err?.status && err?.code) return sendError(res, err.status, err.code, err.message);
+        throw err;
+      }
     }
     if (url.pathname === '/api/logout') {
       if (req.method !== 'POST') return sendError(res, 405, 'method-not-allowed', 'method not allowed');

@@ -54,6 +54,10 @@ const ICONS = {
   paperclip: 'M21.4 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48',
   arrowDown: 'M12 5v14M19 12l-7 7-7-7',
   play: 'M6 4l14 8-14 8z',
+  folder: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z',
+  arrowUp: 'M12 19V5M5 12l7-7 7 7',
+  chevronRight: 'M9 6l6 6-6 6',
+  refresh: 'M20 11a8 8 0 10-2.34 5.66L20 19M20 11V5m0 6h-6',
 };
 export function icon(name, size = 20) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');

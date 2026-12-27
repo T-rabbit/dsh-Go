@@ -1,6 +1,7 @@
 import { el, button } from '../lib/dom.js';
 import { L, TR, agentName } from './room-chronicle.js';
 import { agentIcon } from '../lib/brand.js';
+import { collectRecentCwds, createDirPicker, createModelEffortControls, loadModelOptions } from './pickers.js';
 
 const MAX = 16;
 const modeDefault = (agent) => agent === 'codex' ? 'auto' : 'default';
@@ -35,6 +36,7 @@ function labelOf(agent) { return agent.label || agentName(agent.id, agent.label)
 
 export function openNew(ctx, roomId) {
   const adding = Boolean(roomId);
+  const currentRoom = adding ? (ctx.model?.rooms ?? []).find((item) => item.id === roomId) : null;
   const root = el('div', 'hw-new-room');
   const title = el('h2', '', adding ? L(ctx, 'roomAddMember') : L(ctx, 'hiveNewRoom'));
   const text = el('textarea', 'hw-new-prompt');
@@ -42,18 +44,36 @@ export function openNew(ctx, roomId) {
   text.rows = 3; text.placeholder = L(ctx, 'hiveNewRoomHint');
   const choices = el('div', 'hw-new-choices');
   const picked = new Map();
+  const seatPrefs = new Map();
   const selectedSessions = new Set();
+  let modelCatalog = null;
+  let renderedControls = [];
   let mode = 'split';
-  const cwd = el('input', 'hw-input');
-  cwd.id = 'hive-new-cwd'; cwd.name = 'cwd'; cwd.placeholder = L(ctx, 'hiveNewRoomWhere');
+  const dirPicker = createDirPicker(ctx, {
+    id: 'hive-new-cwd',
+    name: 'cwd',
+    value: '',
+    placeholder: adding ? (currentRoom?.cwd || L(ctx, 'hiveNewRoomWhere')) : L(ctx, 'hiveNewRoomWhere'),
+    recentCwds: collectRecentCwds(ctx.model),
+  });
   const first = el('select', 'hw-input');
   first.id = 'hive-new-first'; first.name = 'first';
   const sessionBox = el('div', 'hw-new-sessions');
   const agents = allAgents(ctx.model ?? {});
   let sessionIndex = 0;
 
+  const prefOf = (key) => {
+    let pref = seatPrefs.get(key);
+    if (!pref) {
+      pref = { model: '', effort: '' };
+      seatPrefs.set(key, pref);
+    }
+    return pref;
+  };
+
   const paintChoices = () => {
     choices.replaceChildren();
+    renderedControls = [];
     agents.forEach((agent, index) => {
       const key = `${agent.host ?? ''}/${agent.id}`;
       const count = picked.get(key) ?? 0;
@@ -71,6 +91,24 @@ export function openNew(ctx, roomId) {
       minus.setAttribute('aria-label', TR(ctx, '减少一个席位', 'Remove one seat'));
       row.append(check, nameLabel, ...(count > 1 ? [el('small', 'muted', `×${count}`)] : []), minus, plus);
       choices.append(row);
+
+      if (count > 0) {
+        const pref = prefOf(key);
+        const controls = createModelEffortControls(ctx, {
+          agentId: agent.id,
+          modelValue: pref.model,
+          effortValue: pref.effort,
+          compact: true,
+          onChange: ({ model, effort }) => {
+            pref.model = model;
+            pref.effort = effort;
+          },
+        });
+        if (modelCatalog) controls.updateCatalog(modelCatalog);
+        renderedControls.push(controls);
+        const optRow = el('div', 'hw-new-agent-opts', controls.el);
+        choices.append(optRow);
+      }
     });
   };
   const chosenMembers = () => [...picked.entries()].flatMap(([key, count]) => {
@@ -78,7 +116,14 @@ export function openNew(ctx, roomId) {
     const host = i >= 0 ? key.slice(0, i) : '';
     const id = i >= 0 ? key.slice(i + 1) : key;
     const agent = agents.find((row) => row.id === id && String(row.host ?? '') === host) ?? agents.find((row) => row.id === id);
-    return Array.from({ length: count }, () => ({ agent: agent?.id ?? id, host, label: labelOf(agent ?? { id }) }));
+    const pref = seatPrefs.get(key) ?? { model: '', effort: '' };
+    return Array.from({ length: count }, () => ({
+      agent: agent?.id ?? id,
+      host,
+      label: labelOf(agent ?? { id }),
+      model: pref.model || undefined,
+      effort: pref.effort || undefined,
+    }));
   });
   const paintFirst = () => {
     const members = chosenMembers();
@@ -113,21 +158,36 @@ export function openNew(ctx, roomId) {
     }
     root.append(el('h3', 'hw-new-subtitle', L(ctx, 'hiveHow')), modes, el('label', 'hw-field-label', L(ctx, 'hiveNewRoomFirst')), first);
   }
-  root.append(el('label', 'hw-field-label', L(ctx, 'hiveNewRoomWhere')), cwd);
+  const cwdLabel = el('label', 'hw-field-label', el('span', '', L(ctx, 'hiveNewRoomWhere')));
+  cwdLabel.htmlFor = 'hive-new-cwd';
+  root.append(cwdLabel, dirPicker.el);
   const actions = el('div', 'hw-sheet-actions');
   const submit = button(adding ? L(ctx, 'roomAddMemberAction') : L(ctx, 'hiveNewRoomStart'), async () => {
     const members = chosenMembers();
+    const pickedCwd = dirPicker.getValue();
     let openedRoom = null;
     try {
       if (adding) {
-        const specs = members.map((member) => ({ agent: member.agent, mode: modeDefault(member.agent) }));
+        const specs = members.map((member) => ({
+          agent: member.agent,
+          mode: modeDefault(member.agent),
+          ...(member.model ? { model: member.model } : {}),
+          ...(member.effort ? { effort: member.effort } : {}),
+          ...(pickedCwd ? { cwd: pickedCwd } : {}),
+        }));
         for (const key of selectedSessions) specs.push({ session: key, agent: key.split('/')[0] });
         if (!specs.length) return;
         await ctx.call('room-seat-add', { room: roomId, members: specs });
       } else {
-        const specs = members.map((member, index) => ({ agent: member.agent, mode: modeDefault(member.agent), first: mode === 'split' && index === Number(first.selectedIndex || 0) }));
+        const specs = members.map((member, index) => ({
+          agent: member.agent,
+          mode: modeDefault(member.agent),
+          first: mode === 'split' && index === Number(first.selectedIndex || 0),
+          ...(member.model ? { model: member.model } : {}),
+          ...(member.effort ? { effort: member.effort } : {}),
+        }));
         for (const key of selectedSessions) specs.push({ session: key, agent: key.split('/')[0], first: false });
-        const result = await ctx.call('room-open', { text: text.value.trim(), members: specs, cwd: cwd.value.trim() || undefined, each: mode === 'each', first: [] });
+        const result = await ctx.call('room-open', { text: text.value.trim(), members: specs, cwd: pickedCwd || undefined, each: mode === 'each', first: [] });
         openedRoom = result?.room ?? null;
       }
       close();
@@ -137,5 +197,9 @@ export function openNew(ctx, roomId) {
   actions.append(submit); root.append(actions);
   paintChoices(); paintFirst();
   const close = ctx.modal(root, 'hw-new-modal');
+  void loadModelOptions().then((catalog) => {
+    modelCatalog = catalog;
+    for (const control of renderedControls) control.updateCatalog(catalog);
+  });
   return close;
 }
