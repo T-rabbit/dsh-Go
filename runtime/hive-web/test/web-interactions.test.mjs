@@ -115,6 +115,38 @@ test('a room question shares one pending answer across board, dock and composer'
   view.destroy();
 });
 
+test('the current room question updates choices without interrupting IME or bypassing an in-flight answer', async t => {
+  const { ctx, room, root, find, calls } = fixture(t);
+  const view = mountRoom(root, ctx, 'r');
+  const input = find('.rm-room-question').querySelector('input');
+  input.focus();
+  input.value = '前缀zhong';
+  input.setSelectionRange(2, 7);
+  Object.assign(room.question, { question: '更新题面', options: ['新选项'] });
+  view.update(structuredClone(ctx.model));
+  assert.equal(document.activeElement, input);
+  assert.deepEqual([input.value, input.selectionStart, input.selectionEnd], ['前缀zhong', 2, 7]);
+  assert.equal(find('.rm-ask-question-title').textContent, '更新题面');
+  enter(input, true);
+  assert.equal(calls.length, 0);
+  find('.rm-choice').click();
+  room.question.options = ['另一个选项'];
+  view.update(ctx.model);
+  assert.equal(find('.rm-choice').disabled, true);
+  find('.rm-choice').click();
+  assert.deepEqual(calls.map(item => item.params.text), ['新选项']);
+  calls[0].reject(new Error('offline'));
+  await settle();
+  assert.equal(find('.rm-choice').disabled, false);
+  room.question.rev = 'new-version';
+  view.update(ctx.model);
+  assert.equal(find('.rm-room-question').querySelector('input').value, '');
+  room.question = null;
+  view.update(ctx.model);
+  assert.equal(find('.rm-room-question'), null);
+  view.destroy();
+});
+
 test('only files included in the acknowledged request leave the composer', async t => {
   const { ctx, root, find, calls } = fixture(t);
   const view = mountRoom(root, ctx, 'r');
@@ -148,6 +180,46 @@ test('an expanded dock keeps the live add editor and its selection on refresh', 
     assert.equal(find('.rm-dock-expand').querySelector('input'), input);
     assert.equal(document.activeElement, input);
     assert.deepEqual([input.selectionStart, input.selectionEnd], [2, 4]);
+  }
+  view.destroy();
+});
+
+for (const state of ['doing', 'need']) test(state + ' task stays mounted during composition, reordering and step changes', async t => {
+  const { ctx, room, root, find, calls } = fixture(t);
+  const task = { id: 'active', state, who: 's', title: '原题' };
+  const other = room.tasks[0];
+  room.tasks = [task, other];
+  ctx.t = (key, params) => key === 'roomAbout' ? params.task + params.text : key;
+  const view = mountRoom(root, ctx, 'r');
+  find('.rm-dock-front').click();
+  for (const host of [find('.rm-board-host'), find('.rm-dock-expand')]) {
+    const row = host.querySelectorAll('.rm-task-row').find(el => el.dataset.task === task.id);
+    row.click();
+    const input = host.querySelector('.rm-task-more').querySelector('input');
+    input.focus();
+    input.value = '前缀zhong';
+    input.setSelectionRange(2, 7);
+    // Restoring focus after replacing an ancestor is already too late for IME.
+    input.focus = () => assert.fail('editor was refocused');
+    const before = calls.length;
+    enter(input, true);
+    assert.equal(calls.length, before);
+    Object.assign(task, { title: '新题', steps: ['第一步'], question: '请回答', options: ['OK'] });
+    for (const tasks of [[other, task], [task], [task, other]]) {
+      room.tasks = tasks;
+      view.update(structuredClone(ctx.model));
+      assert.equal(document.activeElement, input);
+      assert.equal(host.querySelector('.rm-task-more').querySelector('input'), input);
+      assert.deepEqual([input.value, input.selectionStart, input.selectionEnd], ['前缀zhong', 2, 7]);
+      assert.equal(row.querySelector('.rm-task-title').textContent, '新题');
+      assert.deepEqual(host.querySelectorAll('.rm-task-row').map(el => el.dataset.task), tasks.map(item => item.id));
+    }
+    input.value = '前缀中';
+    enter(input);
+    assert.equal(calls.length, before + 1);
+    assert.equal(calls[before].params.text, state === 'doing' ? '新题前缀中' : '前缀中');
+    calls[before].resolve({});
+    await settle();
   }
   view.destroy();
 });

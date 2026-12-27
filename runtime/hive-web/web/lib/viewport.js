@@ -27,8 +27,11 @@ export function installViewportSync(win = globalThis.window, doc = globalThis.do
   const cancel = id => win.cancelAnimationFrame ? win.cancelAnimationFrame(id) : win.clearTimeout?.(id);
   let frame = 0;
   let revealFrame = 0;
-  let lastWidth = Math.round(win.innerWidth || 0);
-  let baselineHeight = Math.max(Math.round(win.innerHeight || 0), Math.round(vv.height || 0));
+  const touch = !win.matchMedia || win.matchMedia('(any-pointer: coarse)').matches || win.navigator?.maxTouchPoints > 0;
+  const heights = new Map();
+  let lastWidth = 0;
+  let baselineHeight = 0;
+  let keyboard = false;
   let editableFocused = isEditable(doc.activeElement);
 
   const apply = () => {
@@ -42,16 +45,16 @@ export function installViewportSync(win = globalThis.window, doc = globalThis.do
     const appH = Math.max(0, Math.round(vv.height));
     const appTop = Math.max(0, Math.round(vv.offsetTop ?? 0));
 
-    if (width && lastWidth && Math.abs(width - lastWidth) > 40) {
-      lastWidth = width;
-      baselineHeight = Math.max(innerH, appH);
-    } else {
-      if (width && !lastWidth) lastWidth = width;
-      baselineHeight = Math.max(baselineHeight, innerH, appH);
-    }
-
     const kbInset = Math.max(0, Math.round(innerH - vv.height - (vv.offsetTop ?? 0)));
-    const keyboard = kbInset > KEYBOARD_MIN || (editableFocused && baselineHeight - appH > KEYBOARD_MIN);
+    if (!lastWidth || Math.abs(width - lastWidth) > 40) {
+      // Android can rotate straight into an already reduced layout viewport. For
+      // a first visit to that orientation, the previous width is its unoccluded height.
+      baselineHeight = keyboard && editableFocused ? heights.get(width) ?? lastWidth : 0;
+      lastWidth = width;
+    }
+    baselineHeight = Math.max(baselineHeight, innerH, appH);
+    keyboard = touch && (kbInset > KEYBOARD_MIN || (editableFocused && baselineHeight - appH > KEYBOARD_MIN));
+    if (touch && !keyboard && !kbInset) heights.set(lastWidth, baselineHeight);
 
     root.style.setProperty('--app-h', `${appH}px`);
     root.style.setProperty('--app-top', `${appTop}px`);

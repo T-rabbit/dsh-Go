@@ -158,6 +158,44 @@ test('viewport sync writes --app-h/--app-top/--kb-inset and only flags is-kb for
   assert.equal(props.get('--app-h'), '400px');
 });
 
+test('keyboard survives direct and two-stage rotation without treating normal resizing as typing', async () => {
+  const { installViewportSync } = await import('../web/lib/viewport.js');
+  for (const mode of ['direct', 'transient', 'visual', 'desktop', 'unfocused']) {
+    const vv = { height: 844, addEventListener(type, fn) { this[type] = fn; } };
+    const win = { innerWidth: 390, innerHeight: 844, visualViewport: vv, addEventListener() {},
+      matchMedia: () => ({ matches: mode !== 'desktop' }), requestAnimationFrame(fn) { this.frame = fn; return 1; } };
+    const props = {}, toggles = [], reveals = [];
+    const field = { tagName: 'INPUT', closest: s => s.includes('.hw-login'), scrollIntoView: () => reveals.push(vv.height) };
+    const classList = { toggle: (_, active) => toggles.push(active) };
+    const doc = { activeElement: mode === 'unfocused' ? null : field, querySelector: () => ({ classList }),
+      documentElement: { classList, style: { setProperty: (k, v) => { props[k] = v; } } } };
+    const dispose = installViewportSync(win, doc);
+    const resize = (w, h, expected, inner = h) => {
+      win.innerWidth = w; win.innerHeight = inner;
+      vv.height = h; vv.offsetTop = h === inner ? 0 : 18;
+      vv.resize(); win.frame();
+      assert.deepEqual(toggles.slice(-2), [expected, expected], mode + ' ' + w + 'x' + h);
+      assert.equal(props['--app-h'], h + 'px');
+      assert.equal(props['--kb-inset'], inner - h - vv.offsetTop + 'px');
+    };
+    if (mode !== 'direct') {
+      resize(844, 390, false);
+      resize(390, 844, false);
+    }
+    const kb = !['desktop', 'unfocused'].includes(mode);
+    const show = (w, h, full) => resize(w, h, kb, mode === 'visual' ? full : h);
+    show(390, 494, 844);
+    if (mode === 'transient') resize(844, 390, false);
+    show(844, 180, 390);
+    show(844, 152, 390);
+    if (mode === 'transient') resize(390, 844, false);
+    show(390, 466, 844);
+    resize(390, 844, false);
+    assert.deepEqual(reveals, kb ? [494, 180, 152, 466] : []);
+    dispose();
+  }
+});
+
 test('a touch-generated mouse press keeps the room editor focused without cancelling gestures or controls', () => {
   const page = src('ui/room-page.js');
   assert.doesNotMatch(src('ui/room-talk.js'), /scroller\.tabIndex\s*=/);
@@ -191,6 +229,10 @@ test('quotes, completion metadata, author names and files cannot widen the trans
 });
 
 test('stop sits in the front row, with a smaller circle and a full 44px touch target', () => {
+  const css = src('styles/room.css');
+  assert.ok(css.includes('container: cards / size;'));
+  const compact = css.slice(css.indexOf('@container cards (height < 66px)'));
+  for (const part of ['padding-bottom: 6px;', '100cqh - 40px', 'padding-block: 4px;']) assert.ok(compact.includes(part));
   assert.match(roomStyle('.rm-dock'), /align-items: flex-end;/);
   assert.match(roomStyle('.rm-dock-front'), /grid-row: 2;/);
   const stop = roomStyle('.rm-stop');

@@ -321,7 +321,7 @@ export function openNew(ctx, roomId, opts = {}) {
       if (closed) return;
       close();
       if (openedRoom) ctx.go?.('room', openedRoom);
-    } catch (error) { ctx.toast?.(error?.message || String(error)); }
+    } catch { /* ctx.call already reported the failed or unconfirmed submission. */ }
     finally { submit.disabled = false; }
   }, 'primary');
   actions.append(submit); root.append(actions);

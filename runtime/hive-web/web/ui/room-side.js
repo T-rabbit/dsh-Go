@@ -68,7 +68,16 @@ export function openSide(ctx, roomId, onRecipient) {
     }
     body.append(section(ctx, TR(ctx, '聊天样式', 'Chat style'), style));
     const chronicle = renderChronicle(ctx, room, model, expanded); if (chronicle.childNodes.length) body.append(section(ctx, L(ctx, 'roomChronicleTitle'), chronicle));
-    const actions = el('div', 'hw-side-danger'); if (!room.paused && (room.seats ?? []).some((seat) => seat.session?.busy || seat.busy)) actions.append(button(L(ctx, 'roomStopAll'), async () => { await ctx.call('room-stop', { room: roomId }); }, 'danger')); actions.append(button(L(ctx, 'roomDelete'), async () => { await ctx.call('room-delete', { room: roomId }); close(); ctx.back?.(); }, 'danger')); body.append(actions);
+    const actions = el('div', 'hw-side-danger');
+    const run = async op => {
+      try { await ctx.call(op, { room: roomId }); } catch { return; }
+      if (op === 'room-delete') { close(); ctx.back?.(); }
+    };
+    if (!room.paused && (room.seats ?? []).some(seat => seat.session?.busy || seat.busy)) {
+      actions.append(button(L(ctx, 'roomStopAll'), () => run('room-stop'), 'danger'));
+    }
+    actions.append(button(L(ctx, 'roomDelete'), () => run('room-delete'), 'danger'));
+    body.append(actions);
     body.scrollTop = scrollTop;
   };
   const off = ctx.onModel?.(paint);

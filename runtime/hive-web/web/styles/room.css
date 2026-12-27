@@ -293,7 +293,7 @@
 }
 @container room (max-height: 220px) and (min-width: 500px) {
   .rm-col { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr) auto; }
-  .rm-cards:has(.rm-dock-front, .rm-ask, .rm-held) { width: min(42cqw, 340px); }
+  .rm-cards:has(.rm-dock-front, .rm-ask, .rm-held) { container: cards / size; width: min(42cqw, 340px); }
   .rm-composer-host { grid-column: 1 / -1; }
   .rm-composer { flex-direction: row; align-items: center; }
   .rm-composer-files { flex: 0 0 32%; }
@@ -302,6 +302,14 @@
 @container room (max-height: 160px) {
   .rm-head-members, .rm-head-back { height: 44px; }
   .rm-composer { padding-block: 1px; }
+  .rm-composer-files { max-height: 44px; }
+}
+/* In the landscape grid, let only the rear peek give way to the stop target.
+   The front row is 32px with 6px of hit space above and below the circle. */
+@container cards (height < 66px) {
+  .rm-dock:has(.rm-dock-behind) { padding-bottom: 6px; }
+  .rm-dock-behind { height: clamp(4px, 100cqh - 40px, 22px); padding-block: 0; }
+  .rm-dock-behind ~ .rm-dock-front { height: 32px; padding-block: 4px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,7 +1,7 @@
 // A room's tasks, pinned over what is said in it. One line each: how far, what, who. A tap
 // opens one: its steps, what came of it, and a line to add a word for whoever does it, or
 // whom to give it to while nobody has it. Also adds a task and answers a task's question.
-import { el, icon } from '../lib/dom.js';
+import { el, icon, syncChildren } from '../lib/dom.js';
 import { agoText } from './room-talk.js';
 import { agentIcon } from '../lib/brand.js';
 
@@ -72,18 +72,14 @@ export function createRoomBoard(ctx, roomId, opts = {}) {
   let openId = null;
   let folded = !!opts.folded;
   const answer = opts.answer ?? createRoomAnswer(ctx, roomId);
-  const editors = new Map();
+  let rows = new Map();
 
   function taskInput(task, placeholder, submit) {
-    let editor = editors.get(task.id);
-    if (!editor || editor.state !== task.state) {
-      editor = { state: task.state };
-      editor.row = inputRow(ctx, placeholder, text => editor.submit(text));
-      editors.set(task.id, editor);
-    }
-    editor.submit = submit;
-    editor.row.querySelector('input').placeholder = placeholder;
-    return editor.row;
+    const item = rows.get(task.id);
+    item.submit = submit;
+    item.editor ??= inputRow(ctx, placeholder, text => item.submit(text));
+    item.editor.querySelector('input').placeholder = placeholder;
+    return item.editor;
   }
 
   const call = async (op, params) => {
@@ -125,38 +121,36 @@ export function createRoomBoard(ctx, roomId, opts = {}) {
     }
     addWrap.hidden = folded;
     list.hidden = folded || !tasks.length;
-    for (const [id, editor] of editors) {
-      if (!tasks.some(task => task.id === id && task.state === editor.state)) editors.delete(id);
-    }
-    const active = document.activeElement;
-    const selection = list.contains(active) && active.selectionStart != null
-      ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
-    list.textContent = '';
-    if (folded) return;
-    for (const task of tasks) list.append(taskRow(task, tasks));
-    if (selection && list.contains(active)) {
-      active.focus({ preventScroll: true });
-      active.setSelectionRange(...selection);
-    }
+    // Reattaching even the same input commits an in-progress IME composition. Keep
+    // every ancestor mounted until the task disappears or its editor changes role.
+    rows = new Map(tasks.map(({ id, state }) => {
+      const item = rows.get(id);
+      return [id, item && item.state === state ? item : createRow(id, state)];
+    }));
+    if (!folded) syncChildren(list, tasks.map(task => taskRow(task, tasks)));
+  }
+
+  function createRow(id, state) {
+    const row = el('button', 'rm-task-row');
+    row.type = 'button';
+    row.dataset.task = id;
+    row.addEventListener('click', () => { openId = openId === id ? null : id; render(); });
+    return { state, row, holder: el('div', 'rm-task-holder', row) };
   }
 
   function taskRow(task, tasks) {
-    const holder = el('div', 'rm-task-holder');
+    const { holder, row } = rows.get(task.id);
     const open = openId === task.id;
-    const row = el('button', 'rm-task-row' + (open ? ' is-open' : ''));
-    row.type = 'button';
+    row.classList.toggle('is-open', open);
     row.setAttribute('aria-expanded', String(open));
-    row.dataset.task = task.id;
     const check = el('span', 'rm-task-check rm-task-check-' + (task.state || 'open'), task.state === 'done' ? '✓' : task.state === 'need' ? '!' : '');
     const title = el('span', 'rm-task-title', task.title || '');
     const stateText = stateOf(task, tasks);
     const state = el('span', 'rm-task-state' + (task.state === 'need' ? ' rm-task-state-need' : ''), stateText);
-    row.append(check, title, state);
+    row.replaceChildren(check, title, state);
     const seat = (room.seats ?? []).find((s) => s.id === task.who);
     if (seat) row.append(el('span', 'rm-task-seat', agentIcon(seat.agent, 16)));
-    row.addEventListener('click', () => { openId = openId === task.id ? null : task.id; render(); });
-    holder.append(row);
-    if (open) holder.append(taskMore(task, tasks));
+    syncChildren(holder, open ? [row, taskMore(task)] : [row]);
     return holder;
   }
 
@@ -175,20 +169,21 @@ export function createRoomBoard(ctx, roomId, opts = {}) {
     return waits.length ? L(ctx, 'roomWaitsFor', { task: waits[0].title }) : L(ctx, 'roomNobody');
   }
 
-  function taskMore(task, tasks) {
-    const box = el('div', 'rm-task-more');
+  function taskMore(task) {
+    const box = rows.get(task.id).more ??= el('div', 'rm-task-more');
+    const children = [];
     if ((task.steps ?? []).length) {
       const list = el('ol', 'rm-steps');
       (task.steps ?? []).forEach((step, i) => {
         const li = el('li', 'rm-step' + (i < (task.step ?? 0) ? ' is-done' : i === (task.step ?? 0) && task.state === 'doing' ? ' is-now' : ''), step);
         list.append(li);
       });
-      box.append(list);
+      children.push(list);
     }
-    if (task.details && task.state !== 'done') box.append(el('p', 'rm-task-details', task.details));
-    if (task.result) box.append(el('p', 'rm-task-result', task.result));
+    if (task.details && task.state !== 'done') children.push(el('p', 'rm-task-details', task.details));
+    if (task.result) children.push(el('p', 'rm-task-result', task.result));
     if (task.state === 'done' && task.since != null) {
-      box.append(el('p', 'rm-task-took', L(ctx, 'roomTook', {
+      children.push(el('p', 'rm-task-took', L(ctx, 'roomTook', {
         agent: seatName((room.seats ?? []).find((s) => s.id === task.who)),
         minutes: Math.max(1, Math.floor((task.time - task.since) / 60000)),
       })));
@@ -204,10 +199,10 @@ export function createRoomBoard(ctx, roomId, opts = {}) {
         chip.addEventListener('click', () => ctx.showFile?.(roomId, file, task.id));
         made.append(chip);
       }
-      box.append(made);
+      children.push(made);
     }
 
-    if (task.state === 'need') box.append(questionBlock(task));
+    if (task.state === 'need') children.push(questionBlock(task));
     if (task.state === 'open') {
       const assign = el('div', 'rm-assign');
       assign.append(el('span', 'rm-assign-label', L(ctx, 'roomGiveTo')));
@@ -221,21 +216,22 @@ export function createRoomBoard(ctx, roomId, opts = {}) {
         mark.addEventListener('click', () => call('room-assign', { room: roomId, task: task.id, to: seat.id }));
         assign.append(mark);
       }
-      box.append(assign);
+      children.push(assign);
     }
     if (task.state === 'doing') {
       const seat = (room.seats ?? []).find((s) => s.id === task.who);
       if (seat) {
-        box.append(taskInput(task, L(ctx, 'roomAddTo', { agent: seatName(seat) }), text =>
+        children.push(taskInput(task, L(ctx, 'roomAddTo', { agent: seatName(seat) }), text =>
           call('room-say', { room: roomId, text: L(ctx, 'roomAbout', { task: task.title, text }), to: seat.id })));
       }
     }
+    syncChildren(box, children);
     return box;
   }
 
   function questionBlock(task) {
-    const box = el('div', 'rm-question');
-    box.append(el('p', 'rm-question-title', task.question || task.title || ''));
+    const box = rows.get(task.id).question ??= el('div', 'rm-question');
+    const children = [el('p', 'rm-question-title', task.question || task.title || '')];
     const opts = Array.isArray(task.options) ? task.options : [];
     if (opts.length) {
       const choices = el('div', 'rm-choices');
@@ -247,9 +243,10 @@ export function createRoomBoard(ctx, roomId, opts = {}) {
         btn.addEventListener('click', () => answer(task.id, label));
         choices.append(btn);
       }
-      box.append(choices);
+      children.push(choices);
     }
-    box.append(taskInput(task, L(ctx, 'hiveAskOwnWords'), text => answer(task.id, text)));
+    children.push(taskInput(task, L(ctx, 'hiveAskOwnWords'), text => answer(task.id, text)));
+    syncChildren(box, children);
     return box;
   }
 

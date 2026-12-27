@@ -29,7 +29,7 @@ const raw = {
   rooms: new Map(),   // id -> { id, host, records: Map<id, record>, title, cwd, synced }
   talk: [],
 };
-let roomSubs = new Map(); // id -> [unsubscribe...]
+const roomSubs = new Map(); // id -> [unsubscribe...]
 let feedSubs = [];        // hive / talk unsubscribe
 let modelTimer = null;
 
@@ -44,7 +44,7 @@ const ctx = {
   at(until) { return snapshot(until); },
   call(op, params) {
     return ctx.channel.call(op, params || {}).catch(error => {
-      ctx.toast(error?.message || String(error));
+      ctx.toast(requestMessage(error));
       throw error;
     });
   },
@@ -89,36 +89,51 @@ function scheduleModel() {
   }, 30);
 }
 
+function resetHive() {
+  raw.devices.clear();
+  raw.rooms.clear();
+  for (const list of roomSubs.values()) for (const unsub of list) try { unsub(); } catch { /* gone */ }
+  roomSubs.clear();
+}
+
 function resetStore() {
   for (const unsub of feedSubs) try { unsub(); } catch { /* gone */ }
   feedSubs = [];
-  for (const list of roomSubs.values()) for (const unsub of list) try { unsub(); } catch { /* gone */ }
-  roomSubs = new Map();
-  raw.host = null; raw.devices = new Map(); raw.rooms = new Map(); raw.talk = [];
+  resetHive();
+  raw.host = null; raw.talk = [];
 }
 
-function addRecord(room, body) {
-  if (!body || typeof body !== 'object' || body.id === undefined || body.at === undefined) return;
-  room.records.set(body.id, body);
-  scheduleModel();
-}
-
-function subscribeRoom(id, index) {
+function subscribeRoom(id) {
   if (roomSubs.has(id) || !raw.host) return;
   const room = raw.rooms.get(id);
   if (!room) return;
-  const host = raw.host;
+  // A record can appear in the legacy window, the full log and the live feed.
+  // A new epoch replaces only its own contribution to the merged history.
+  const sources = new Map(['', '/log', '/live'].map(part => [part, new Map()]));
   const subs = [];
-  const take = entries => { for (const entry of entries || []) addRecord(room, entry?.[1]); };
-  subs.push(ctx.channel.subscribe(`${host}/t/${id}`, take));
-  // New hosts mirror the complete record as log and then live, both on the same positions.
-  subs.push(ctx.channel.subscribe(`${host}/t/${id}/log`, take));
-  subs.push(ctx.channel.subscribe(`${host}/t/${id}/live`, take));
+  for (const [part, source] of sources) {
+    subs.push(ctx.channel.subscribe(`${raw.host}/t/${id}${part}`, (entries, change) => {
+      if (raw.rooms.get(id) !== room) return;
+      if (change?.reset && source.size) {
+        source.clear();
+        room.records.clear();
+        for (const other of sources.values()) {
+          for (const [key, record] of other) room.records.set(key, record);
+        }
+      }
+      for (const [, record] of entries) {
+        if (record?.id === undefined || record.at === undefined) continue;
+        source.set(record.id, record);
+        room.records.set(record.id, record);
+      }
+      scheduleModel();
+    }));
+  }
   roomSubs.set(id, subs);
 }
 
 function onHiveEntries(entries, change) {
-  if (change?.reset) { for (const [id, list] of roomSubs) for (const u of list) try { u(); } catch {} roomSubs = new Map(); raw.rooms = new Map(); }
+  if (change?.reset) resetHive();
   for (const entry of entries || []) {
     const body = entry?.[1];
     if (!body || typeof body !== 'object') continue;
@@ -137,7 +152,7 @@ function onHiveEntries(entries, change) {
         if (typeof body.title === 'string') room.title = body.title;
         if (typeof body.cwd === 'string') room.cwd = body.cwd;
         raw.rooms.set(id, room);
-        subscribeRoom(id, body);
+        subscribeRoom(id);
       }
     }
   }
@@ -285,10 +300,21 @@ function setConn(status) {
 
 // ── modal, toast, files ─────────────────────────────────────────────────────
 
+function requestMessage(error) {
+  if (error?.uncertain) return error.code === 'timeout'
+    ? ctx.tr('请求超时，提交结果未知，请先核对再重试。', 'Request timed out. Check the result before submitting again.')
+    : ctx.tr('连接已断开，提交结果未知，请先核对再重试。', 'Disconnected. Check the result before submitting again.');
+  if (error?.code === 'timeout') return ctx.tr('请求超时，请重试。', 'Request timed out. Please retry.');
+  return error?.message || String(error);
+}
+
 function toast(text) {
   const node = el('div', 'hw-toast', String(text));
   node.setAttribute('role', 'status');
-  document.body.append(node);
+  // A native modal covers even a fixed body child with a higher z-index.
+  const dialogs = document.body.querySelectorAll('dialog[open]');
+  const host = dialogs[dialogs.length - 1] ?? document.body;
+  host.append(node);
   setTimeout(() => node.remove(), 2600);
 }
 
@@ -351,7 +377,7 @@ async function showFile(roomId, file, taskId) {
     link.href = url; link.download = result.name || file?.name || 'file';
     box.append(link);
     return ctx.modal(box, 'hw-file-modal', () => URL.revokeObjectURL(url));
-  } catch (error) { toast(error?.message || String(error)); }
+  } catch (error) { toast(requestMessage(error)); }
 }
 
 // ── boot ────────────────────────────────────────────────────────────────────

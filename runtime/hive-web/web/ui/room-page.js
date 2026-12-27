@@ -36,7 +36,7 @@ export function mountRoom(root, ctx, roomId) {
   let headerSig = '';
   let asksSig = '';
   let waitsSig = '';
-  let questionSig = '';
+  let questionCard = null;
   let modalBoard = null;
   let unbindDial = null;
 
@@ -342,28 +342,16 @@ export function mountRoom(root, ctx, roomId) {
     askCards.update(sessions);
   }
 
-  function roomQuestionCard(task) {
+  function roomQuestionCard({ id, rev, who }) {
     const card = el('article', 'rm-ask rm-ask-question rm-room-question');
-    const seat = (room.seats ?? []).find((s) => s.id === task.who);
+    const seat = (room.seats ?? []).find(s => s.id === who);
     const top = el('div', 'rm-ask-head');
     top.append(el('span', 'rm-glyph', avatarFor(seat?.agent ?? '', false, 22)));
     top.append(el('span', 'rm-ask-name', seatName(seat)));
     top.append(el('span', 'rm-ask-why', L(ctx, 'hiveAskAsksYou')));
-    card.append(top);
-    card.append(el('div', 'rm-ask-title rm-ask-question-title', task.question || task.title || ''));
-    const options = Array.isArray(task.options) ? task.options : [];
-    if (options.length) {
-      const choices = el('div', 'rm-choices');
-      for (const option of options) {
-        const label = typeof option === 'string' ? option : (option?.label ?? String(option));
-        const chip = el('button', 'rm-choice');
-        chip.type = 'button';
-        chip.textContent = label;
-        chip.addEventListener('click', () => submit(label));
-        choices.append(chip);
-      }
-      card.append(choices);
-    }
+    const title = el('div', 'rm-ask-title rm-ask-question-title');
+    const choices = el('div', 'rm-choices');
+    let optionsSig;
     const row = el('div', 'rm-input-row');
     const free = el('input', 'rm-input');
     free.type = 'text';
@@ -376,34 +364,53 @@ export function mountRoom(root, ctx, roomId) {
       const draft = free.value;
       const text = choice ?? draft.trim();
       if (!text || send.disabled) return;
-      const buttons = card.querySelectorAll('button');
-      for (const btn of buttons) btn.disabled = true;
+      for (const btn of card.querySelectorAll('button')) btn.disabled = true;
       try {
-        if (await answer(task.id, text) && choice == null && free.value === draft) free.value = '';
-      } finally { for (const btn of buttons) btn.disabled = false; }
+        if (await answer(id, text) && choice == null && free.value === draft) free.value = '';
+      } finally { for (const btn of card.querySelectorAll('button')) btn.disabled = false; }
     };
     send.addEventListener('click', () => submit());
     free.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit(); } });
     row.append(free, send);
-    card.append(row);
-    return card;
+    card.append(top, title, row);
+    // A refresh of the same question can update its choices during composition.
+    function update(task) {
+      const text = task.question || task.title || '';
+      if (title.textContent !== text) title.textContent = text;
+      const options = Array.isArray(task.options) ? task.options : [];
+      const sig = JSON.stringify(options);
+      if (sig === optionsSig) return;
+      optionsSig = sig;
+      choices.replaceChildren();
+      for (const option of options) {
+        const label = typeof option === 'string' ? option : (option?.label ?? String(option));
+        const chip = el('button', 'rm-choice', label);
+        chip.type = 'button';
+        chip.disabled = send.disabled;
+        chip.addEventListener('click', () => submit(label));
+        choices.append(chip);
+      }
+      if (options.length) card.insertBefore(choices, row);
+      else choices.remove();
+    }
+    return { card, id, rev, who, update };
   }
 
   function renderWaits() {
     if (!room) return;
     const waiting = (model?.cells ?? []).filter((c) => c.room === roomId && c.waiting && c.task?.state !== 'need' && (c.asks?.length ?? 0) === 0);
     const question = room.question;
-    const nextQuestion = question ? JSON.stringify([question.id, question.rev, question.who, question.question, question.title, question.options]) : '';
-    if (nextQuestion !== questionSig) {
-      questionSig = nextQuestion;
-      waitsHost.querySelector('.rm-room-question')?.remove();
-      if (question) waitsHost.append(roomQuestionCard(question));
+    if (!question || !questionCard || questionCard.id !== question.id || questionCard.rev !== question.rev || questionCard.who !== question.who) {
+      questionCard?.card.remove();
+      questionCard = question ? roomQuestionCard(question) : null;
+      if (questionCard) waitsHost.append(questionCard.card);
     }
+    questionCard?.update(question);
     const sig = JSON.stringify(waiting.map((c) => [c.id, c.name]));
     if (sig === waitsSig) return;
     waitsSig = sig;
     for (const btn of waitsHost.querySelectorAll('.rm-held')) btn.remove();
-    const card = waitsHost.querySelector('.rm-room-question');
+    const card = questionCard?.card ?? null;
     for (const cell of waiting) {
       const btn = el('button', 'rm-held');
       btn.type = 'button';

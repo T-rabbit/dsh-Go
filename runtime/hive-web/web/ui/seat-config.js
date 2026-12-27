@@ -55,7 +55,7 @@ export function openSeat(ctx, roomId, seatId) {
     if (save.disabled) return;
     save.disabled = remove.disabled = true;
     try { await ctx.call(op, { room: roomId, seat: seatId, ...params }); close(); }
-    catch (error) { ctx.toast?.(error?.message || String(error)); }
+    catch { /* ctx.call already reported the failed or unconfirmed submission. */ }
     finally { save.disabled = remove.disabled = false; }
   };
   const save = button(L(ctx, 'roomMemberSave'), () => submit('room-seat-config', {
