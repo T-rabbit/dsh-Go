@@ -114,3 +114,15 @@
 .hw-seat-card-del { flex: none; width: 28px; height: 28px; min-width: 28px; min-height: 28px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--muted); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
 .hw-seat-card-del:hover { color: var(--danger); border-color: var(--danger); }
 @media (max-width: 440px) { .hw-new-seats { margin-left: 12px; } }
+
+/* Keep centred modals inside the visual viewport above mobile soft keyboards */
+.hw-new-modal, .hw-seat-modal, .hw-dir-modal, .rm-board-modal-dialog {
+  top: var(--app-top, 0px);
+  bottom: var(--kb-inset, 0px);
+}
+:root.is-kb .hw-new-room, :root.is-kb .hw-seat-config { padding-bottom: 18px; }
+@media (pointer: coarse) {
+  .hw-modal input.hw-input:not([type="checkbox"]):not([type="radio"]),
+  .hw-modal input.hw-seat-name-input:not([type="checkbox"]):not([type="radio"]),
+  .hw-modal textarea.hw-new-prompt { font-size: 16px; }
+}

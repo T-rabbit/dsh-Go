@@ -209,12 +209,25 @@ export function mountRoom(root, ctx, roomId) {
   composerHost.append(composer);
   buildComposer();
 
-  // The soft keyboard shrinks the visual viewport without firing scroll: keep the last line
-  // above the composer if the talk was already at the bottom.
-  const pinTalkOnKeyboard = () => {
-    if (talk.wasAtBottom() || talk.atBottom()) talk.scrollToBottom();
+  // The soft keyboard shrinks the visual viewport (often one frame later via viewport.js rAF):
+  // pin the last line after layout settles using ResizeObserver + rAF so long talks stay at bottom.
+  let pinFrame = 0;
+  const schedulePinBottom = () => {
+    if (pinFrame) return;
+    const raf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : (fn) => window.setTimeout(fn, 0);
+    pinFrame = raf(() => {
+      pinFrame = 0;
+      if (talk.wasAtBottom() || talk.atBottom()) talk.scrollToBottom();
+    });
   };
-  input.addEventListener('focus', () => { if (talk.atBottom()) talk.scrollToBottom(); });
+  const pinTalkOnKeyboard = () => {
+    if (talk.wasAtBottom() || talk.atBottom()) schedulePinBottom();
+  };
+  const talkResizeObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(() => { if (talk.wasAtBottom()) talk.scrollToBottom(); })
+    : null;
+  talkResizeObserver?.observe(talk.el);
+  input.addEventListener('focus', pinTalkOnKeyboard);
   window.visualViewport?.addEventListener('resize', pinTalkOnKeyboard);
 
   function autoGrow() {
@@ -380,6 +393,7 @@ export function mountRoom(root, ctx, roomId) {
   return {
     update(nextModel) { apply(nextModel); },
     destroy() {
+      talkResizeObserver?.disconnect();
       window.visualViewport?.removeEventListener('resize', pinTalkOnKeyboard);
       try { talk.destroy(); dock.destroy(); board.destroy(); } catch { /* noop */ }
       root.textContent = '';

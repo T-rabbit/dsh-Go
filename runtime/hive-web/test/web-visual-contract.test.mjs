@@ -75,12 +75,16 @@ test('the viewport shrinks for the soft keyboard and the composer follows --app-
   const hive = src('styles/hive.css');
   assert.match(hive, /\.hv-panel \{[^}]*bottom: calc\(8px \+ var\(--kb-inset, 0px\) \+ var\(--safe-bottom\)\)/);
   assert.match(hive, /\.app-shell\.is-kb \.hv-panel \{[^}]*--kb-inset/);
-  assert.match(hive, /@media \(pointer: coarse\) \{ \.hv-panel__input \{ font-size: 16px; \} \}/);
+  assert.match(hive, /\.hv-panel \{[^}]*display: flex; flex-direction: column; overflow: hidden;/);
+  assert.match(hive, /\.hv-panel__bodywrap \{[^}]*min-height: 0; overflow-y: auto;/);
+  assert.match(hive, /@media \(pointer: coarse\) \{ \.hv-panel \.hv-panel__composer input\.hv-panel__input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\) \{ font-size: 16px; \} \}/);
   assert.match(src('styles/shell.css'), /\.hw-toast \{[^}]*var\(--kb-inset, 0px\)/);
   assert.match(src('styles/shell.css'), /\.hw-modal--sheet \{[^}]*margin-bottom: var\(--kb-inset, 0px\)/);
   assert.match(src('styles/sheets.css'), /calc\(var\(--app-h, 100dvh\) - 16px\)/);
+  assert.match(src('styles/sheets.css'), /\.hw-new-modal, \.hw-seat-modal[^{]*\{[^}]*top: var\(--app-top, 0px\);[^}]*bottom: var\(--kb-inset, 0px\);/);
   assert.match(src('main.js'), /installViewportSync\(\)/);
   assert.match(src('ui/room-talk.js'), /atBottom\(slack = 0\)/);
+  assert.match(src('ui/room-page.js'), /new ResizeObserver\(/);
   assert.match(src('ui/room-page.js'), /visualViewport\?\.addEventListener\('resize', pinTalkOnKeyboard\)/);
 });
 
