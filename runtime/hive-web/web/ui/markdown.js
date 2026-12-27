@@ -14,19 +14,24 @@ export function safeHref(url) {
   return href;
 }
 
-function addInline(parent, text) {
+function addInline(parent, text, depth = 0) {
   const source = String(text ?? '');
+  if (depth >= 8) {
+    parent.append(document.createTextNode(source));
+    return;
+  }
+  // Use a per-call regex so recursive calls never reset the outer loop's lastIndex.
+  const re = new RegExp(INLINE.source, 'g');
   let last = 0;
-  INLINE.lastIndex = 0;
   let match;
-  while ((match = INLINE.exec(source))) {
+  while ((match = re.exec(source))) {
     if (match.index > last) parent.append(document.createTextNode(source.slice(last, match.index)));
     const token = match[0];
     if (token.startsWith('`')) {
       parent.append(el('code', 'md-code-inline', token.slice(1, -1)));
     } else if (token.startsWith('**') || token.startsWith('__')) {
       const strong = el('strong', 'md-strong');
-      addInline(strong, token.slice(2, -2));
+      addInline(strong, token.slice(2, -2), depth + 1);
       parent.append(strong);
     } else {
       const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
@@ -38,11 +43,12 @@ function addInline(parent, text) {
         anchor.href = href;
         anchor.target = '_blank';
         anchor.rel = 'noopener noreferrer';
-        addInline(anchor, link[1]);
+        addInline(anchor, link[1], depth + 1);
         parent.append(anchor);
       }
     }
     last = match.index + token.length;
+    if (re.lastIndex === match.index) re.lastIndex += 1;
   }
   if (last < source.length) parent.append(document.createTextNode(source.slice(last)));
 }

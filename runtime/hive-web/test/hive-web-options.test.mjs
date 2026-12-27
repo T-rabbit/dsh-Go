@@ -340,3 +340,40 @@ test('hex cells are clickable, elevated on selection, and hive-panel supports qu
   assert.doesNotMatch(panel, /\$\{device\.agents/);
   assert.match(map, /pickedDraw/);
 });
+
+test('markdown addInline does not infinite-loop on recursive bold/link/code spans', async () => {
+  class FakeNode {}
+  class FakeText extends FakeNode {
+    constructor(text) { super(); this.textContent = text; }
+  }
+  class FakeEl extends FakeNode {
+    constructor(tag) { super(); this.tagName = tag; this.children = []; this.dataset = {}; }
+    append(...nodes) { this.children.push(...nodes); }
+    get childNodes() { return this.children; }
+    setAttribute() {}
+  }
+  const prevDoc = globalThis.document;
+  const prevNode = globalThis.Node;
+  globalThis.Node = FakeNode;
+  globalThis.document = {
+    createElement: (tag) => new FakeEl(tag),
+    createTextNode: (text) => new FakeText(text),
+  };
+  try {
+    const { markdown } = await import('../web/ui/markdown.js');
+    const sample = '前文 **加粗一** 和 __加粗二__ 还有 `code` 以及 [**嵌套链接**](https://example.com) 结束\n第二段 **再次加粗**';
+    const root = markdown(sample);
+    const collect = (node, out = []) => {
+      if (node instanceof FakeEl) { out.push(node.tagName); for (const c of node.children) collect(c, out); }
+      return out;
+    };
+    const tags = collect(root);
+    assert.ok(tags.includes('strong'));
+    assert.ok(tags.includes('code'));
+    assert.ok(tags.includes('a'));
+    assert.equal(tags.filter((t) => t === 'strong').length, 4);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.Node = prevNode;
+  }
+});
