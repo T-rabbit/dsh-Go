@@ -134,12 +134,14 @@
   bottom: var(--kb-inset, 0px);
 }
 :root.is-kb .hw-new-room, :root.is-kb .hw-seat-config { padding-bottom: 18px; }
-:root.is-kb .hw-modal :is(input, textarea) { scroll-margin-block: 8px; }
-/* The keyboard header is one touch target tall. Leave room for both scroll margins. */
-:root.is-kb .hw-modal textarea.hw-new-prompt {
-  min-height: var(--touch); max-height: max(var(--touch), var(--modal-max-height) - var(--touch) - 12px);
-  scroll-margin-block: 4px 8px; padding-block: 8px;
+:root.is-kb .hw-modal input { scroll-margin-block: 8px; }
+/* Reserve the close target, its gap and both scroll margins above the keyboard. */
+.hw-modal textarea.hw-new-prompt {
+  --prompt-limit: max(var(--touch), var(--modal-max-height) - var(--touch) - var(--form-gap) - 12px);
+  min-height: min(88px, var(--prompt-limit)); max-height: var(--prompt-limit);
+  scroll-margin-block: 4px 8px;
 }
+:root.is-kb .hw-modal textarea.hw-new-prompt { min-height: var(--touch); padding-block: 8px; }
 :root.is-kb .hw-login {
   position: fixed; inset: var(--app-top, 0px) 0 var(--kb-inset, 0px); margin: auto;
   height: max-content; max-height: calc(var(--app-h, 100dvh) - 16px); overflow-y: auto; padding-block: 12px;

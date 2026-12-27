@@ -75,6 +75,19 @@ test('the read-more toggle uses an inline chevron svg (no U+2304 tofu)', () => {
   assert.equal(talk.includes('\u2304'), false);
 });
 
+test('short form dialogs reserve a fixed gap below the full-size close button even before keyboard detection', () => {
+  const css = src('styles/shell.css');
+  assert.match(src('styles/tokens.css'), /--touch: 44px;/);
+  assert.match(css, /\.hw-form-head \.hw-modal-close \{[^}]*width: var\(--touch\); height: var\(--touch\);/);
+  assert.match(css, /\.hw-form-modal\[open\] \{[^}]*--form-gap: 16px;/);
+  assert.match(css, /:root\.is-kb \.hw-form-head \{ padding-block: 0 var\(--form-gap\);/);
+  assert.match(css, /@media \(max-height: 240px\) \{[^@]*\.hw-form-head \{ padding-block: 0 var\(--form-gap\);/);
+  const prompt = src('styles/sheets.css').match(/textarea\.hw-new-prompt \{([^}]+)\}/)[1];
+  assert.match(prompt, /--prompt-limit: max\(var\(--touch\), var\(--modal-max-height\) - var\(--touch\) - var\(--form-gap\) - 12px\)/);
+  assert.match(prompt, /max-height: var\(--prompt-limit\)/);
+  assert.match(prompt, /scroll-margin-block: 4px 8px/);
+});
+
 test('the viewport shrinks for the soft keyboard and the composer follows --app-h / --kb-inset', () => {
   const html = readFileSync(new URL('../web/index.html', import.meta.url), 'utf8');
   assert.match(html, /interactive-widget=resizes-content/);

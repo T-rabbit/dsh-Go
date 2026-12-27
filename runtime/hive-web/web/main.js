@@ -14,7 +14,7 @@ import { mountLogin } from './ui/login-view.js';
 import { openSide } from './ui/room-side.js';
 import { openNew } from './ui/new-room.js';
 import { openSeat } from './ui/seat-config.js';
-import { installViewportSync } from './lib/viewport.js';
+import { guardFormClose, installViewportSync } from './lib/viewport.js';
 
 const app = document.getElementById('app');
 const front = readFront();
@@ -319,6 +319,7 @@ function openModal(content, className = '', onClose, title) {
     dialog.setAttribute('aria-label', title);
     content.classList.add('hw-form-body');
     dialog.append(el('header', 'hw-form-head', el('h2', { title }, title), closer), content);
+    guardFormClose(dialog, content, closer);
   } else dialog.append(closer, content);
   const close = () => {
     // Native close events can arrive after a button, cancel or route change already cleaned up.

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { setImmediate as settle } from 'node:timers/promises';
 import { installDOM } from './web-dom.mjs';
-import { installViewportSync } from '../web/lib/viewport.js';
+import { guardFormClose, installViewportSync } from '../web/lib/viewport.js';
 import { mountRoom } from '../web/ui/room-page.js';
 import { openNew } from '../web/ui/new-room.js';
 import { openSeat } from '../web/ui/seat-config.js';
@@ -401,7 +401,82 @@ test('form dialogs keep their sole close target in a header outside the scrollin
   assert.match(css, /\.hw-form-head \{[^}]*flex: none;/);
   assert.match(css, /\.hw-form-head \.hw-modal-close \{[^}]*position: static;/);
   assert.match(css, /\.hw-form-body \{[^}]*flex: 1 1 auto; min-height: 0; overflow: auto;/);
-  assert.match(src('styles/sheets.css'), /textarea\.hw-new-prompt \{[^}]*max-height: [^;]*var\(--modal-max-height\) - var\(--touch\)/);
+  assert.match(src('main.js'), /guardFormClose\(dialog, content, closer\)/);
+});
+
+// The browser can report a button target on pointerdown, then move the click from
+// (650, 54) to (650, 46). Also exercise the guard with the old, smaller gap.
+function formPress(tagName, top = 48) {
+  const dialog = new EventTarget();
+  const rect = (left, y, right, bottom) => () => ({ left, top: y, right, bottom });
+  const field = { tagName, getBoundingClientRect: rect(172, top + 4, 672, 140) };
+  const content = { getBoundingClientRect: rect(152, top, 692, 148),
+    contains: node => node === field || node === content, querySelectorAll: () => [field] };
+  const icon = {};
+  const closer = { getBoundingClientRect: rect(638, 4, 682, 48), contains: node => node === icon || node === closer };
+  guardFormClose(dialog, content, closer);
+  let closed = 0;
+  dialog.addEventListener('click', e => { if (e.target === dialog || closer.contains(e.target)) closed++; });
+  const emit = (type, target, props = {}) => {
+    const event = Object.assign(new Event(type, { cancelable: true }), props);
+    Object.defineProperty(event, 'target', { value: target });
+    return dialog.dispatchEvent(event);
+  };
+  return { emit, field, content, closer, icon, dialog, closed: () => closed };
+}
+
+for (const tag of ['textarea', 'input']) test(tag + ' presses protect focus and draft even if the click is moved to close', () => {
+  const { emit, field, closer, icon, dialog, closed } = formPress(tag);
+  for (const clientX of [650, 656, 660, 666]) {
+    const point = { clientX, clientY: 54 };
+    assert.ok(emit('pointerdown', closer, point));
+    assert.equal(emit('mousedown', closer, { clientX, clientY: 46 }), false);
+    assert.equal(emit('click', closer, { detail: 1, clientX, clientY: 46 }), false);
+    assert.ok(emit('touchstart', icon, { changedTouches: [point] }));
+    assert.equal(emit('click', icon, { detail: 1 }), false);
+    assert.ok(emit('pointerdown', field, point));
+    assert.equal(emit('click', dialog, { detail: 1 }), false);
+  }
+  assert.equal(closed(), 0);
+  emit('pointerdown', field, { clientX: 650, clientY: 54 });
+  assert.ok(emit('mousedown', field));
+  assert.ok(emit('click', field, { detail: 1 }));
+  emit('pointerdown', closer, { clientX: 660, clientY: 26 });
+  assert.ok(emit('mousedown', closer));
+  assert.ok(emit('click', closer, { detail: 1 }));
+  assert.equal(closed(), 1);
+});
+
+test('the header gap and rounded corner keep focus without blocking keyboard, backdrop or the next press', () => {
+  const { emit, field, content, closer, dialog, closed } = formPress('textarea', 64);
+  for (const [target, clientY] of [[closer, 54], [closer, 59], [content, 68]]) {
+    emit('pointerdown', target, { clientX: 666, clientY });
+    assert.equal(emit('mousedown', target), false);
+    assert.equal(emit('click', closer, { detail: 1 }), false);
+  }
+  assert.equal(closed(), 0);
+  for (const type of ['pointercancel', 'touchcancel']) {
+    emit('pointerdown', field, { clientX: 650, clientY: 70 });
+    emit(type, field);
+    assert.ok(emit('click', closer, { detail: 1 }));
+  }
+  emit('pointerdown', field, { clientX: 650, clientY: 70 });
+  assert.ok(emit('click', closer, { detail: 0 }));
+  emit('pointerdown', field, { clientX: 650, clientY: 70 });
+  emit('pointerdown', dialog, { clientX: 45, clientY: 80 });
+  assert.ok(emit('click', dialog, { detail: 1 }));
+  assert.equal(closed(), 4);
+});
+
+test('form protection uses the original field position and gives a fresh press on the button priority', () => {
+  const { emit, field, closer, icon, closed } = formPress('input');
+  emit('pointerdown', icon, { clientX: 650.5, clientY: 54.25 });
+  field.getBoundingClientRect = () => ({ left: 172, top: 78, right: 672, bottom: 140 });
+  assert.equal(emit('click', icon, { pointerType: 'touch', detail: 0, clientX: 650, clientY: 46 }), false);
+  emit('pointerdown', field, { clientX: 650, clientY: 80 });
+  emit('pointerdown', closer, { clientX: 660, clientY: 47.5 });
+  assert.ok(emit('click', closer, { pointerType: 'touch', detail: 1 }));
+  assert.equal(closed(), 1);
 });
 
 test('modal cleanup is shared by native close, cancel, backdrop, button and routing', () => {

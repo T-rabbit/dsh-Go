@@ -19,6 +19,43 @@ function isEditable(el) {
   return Boolean(el.isContentEditable);
 }
 
+// Chromium can retarget a tap to the close button and move the subsequent click.
+// Judge the original press before the keyboard or form has a chance to move.
+export function guardFormClose(dialog, content, closer) {
+  let protectedPress = false;
+  const start = event => {
+    if (event.isPrimary === false || event.touches?.length > 1) return;
+    const { clientX: x, clientY: y } = event.changedTouches?.[0] ?? event;
+    const inside = r => x >= r.left && x < r.right && y >= r.top && y < r.bottom;
+    protectedPress = false;
+    const button = closer.getBoundingClientRect();
+    if (inside(button)) return;
+    const body = content.getBoundingClientRect();
+    if (x < body.left || x >= body.right || y >= body.bottom) return;
+    // Blank space beneath the button includes the rounded corners of the editor.
+    if (y < body.top) protectedPress = y >= button.bottom;
+    else if (content.contains(event.target)) protectedPress = event.target === content || isEditable(event.target);
+    else protectedPress = [...content.querySelectorAll('input, textarea')]
+      .some(field => isEditable(field) && inside(field.getBoundingClientRect()));
+  };
+  const reset = () => { protectedPress = false; };
+  dialog.addEventListener('pointerdown', start, true);
+  dialog.addEventListener('touchstart', start, { capture: true, passive: true });
+  dialog.addEventListener('pointercancel', reset, true);
+  dialog.addEventListener('touchcancel', reset, true);
+  dialog.addEventListener('mousedown', event => {
+    if (protectedPress && (event.target === content || !content.contains(event.target))) event.preventDefault();
+  }, true);
+  dialog.addEventListener('click', event => {
+    // Keyboard and assistive activation have no pointer click count.
+    if (protectedPress && (event.detail || event.pointerType) && (closer.contains(event.target) || event.target === dialog)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+    reset();
+  }, true);
+}
+
 export function installViewportSync(win = globalThis.window, doc = globalThis.document) {
   const vv = win?.visualViewport;
   if (!vv || !doc?.documentElement) return () => {};
