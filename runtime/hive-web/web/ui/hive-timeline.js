@@ -133,7 +133,7 @@ export function createTimeline(ctx, handlers = {}) {
     strip.setAttribute('aria-valuetext', ago(ctx, head ?? now, now));
 
     tip.textContent = ago(ctx, head ?? now, now);
-    tip.style.setProperty('left', `${Math.min(1, Math.max(0, part)) * 100}%`);
+    tip.style.setProperty('--tip-part', String(part));
     tip.hidden = head == null;
     back.hidden = head == null;
   }

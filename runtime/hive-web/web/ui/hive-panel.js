@@ -268,12 +268,14 @@ export function createHivePanel(ctx) {
 
       const meta = el('div', 'hv-panel__meta');
       const dev = listOf(model && model.devices).find((each) => (each.id ?? each.host) === cell.host);
-      if (dev && dev.name) meta.append(el('span', '', dev.name));
+      if (dev && dev.name) meta.append(el('span', { class: 'hv-panel__device', title: dev.name }, dev.name));
       if (!cell.isYou) {
         meta.append(el('span', 'hv-panel__pill', modeLabel(ctx, cell.mode)));
       }
       const st = cellStateText(ctx, cell);
-      if (st && (cell.isYou || cell.busy || cell.waiting || cell.task)) meta.append(el('span', '', st));
+      if (st && (cell.isYou || cell.busy || cell.waiting || cell.task)) {
+        meta.append(el('span', { class: 'hv-panel__status', title: st }, st));
+      }
       main.append(meta);
       headBox.append(main);
 

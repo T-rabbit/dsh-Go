@@ -119,9 +119,33 @@ export function renderSegments(ctx, room) {
   return segs;
 }
 
-/** 一张群卡。 */
-export function renderRoomCard(ctx, room, model, now, handlers = {}) {
-  const { onOpen, onSide } = handlers;
+function createRoomCard(id, { onOpen, onSide }) {
+  const card = el('article', 'hv-room-card');
+  card.dataset.room = id;
+  card.setAttribute('role', 'button');
+  card.setAttribute('tabindex', '0');
+
+  const top = el('div', 'hv-room-card__top');
+  top.append(el('span', 'hv-room-card__title'), el('span', 'hv-room-card__ago'));
+  if (onSide) {
+    const side = el('button', 'hv-room-card__side');
+    side.type = 'button';
+    side.append(icon('more', 18));
+    side.addEventListener('click', (event) => { event.stopPropagation(); onSide(id); });
+    top.append(side);
+  }
+  card.append(top, el('div', 'hv-room-card__body'));
+
+  card.addEventListener('click', () => onOpen && onOpen(id));
+  card.addEventListener('keydown', (event) => {
+    if (event.target !== card) return;
+    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen && onOpen(id); }
+  });
+  return card;
+}
+
+/** 同一房间只刷新文案与进度，保留正在按下的卡片和侧栏键。 */
+export function renderRoomCard(ctx, room, model, now, handlers = {}, card = createRoomCard(room.id, handlers)) {
   const [status, mine] = roomStatus(ctx, room, model, now);
   const tasks = listOf(room.tasks);
   const seats = listOf(room.seats);
@@ -133,60 +157,47 @@ export function renderRoomCard(ctx, room, model, now, handlers = {}) {
   const said = last ? headlineOf(last.say) : '';
   const done = room.done ?? tasks.filter((task) => task.state === 'done').length;
 
-  const card = el('article', 'hv-room-card');
-  card.setAttribute('role', 'button');
-  card.setAttribute('tabindex', '0');
   card.setAttribute('aria-label', `${room.title ?? ''}，${status}`);
-
-  const top = el('div', 'hv-room-card__top');
-  top.append(el('span', 'hv-room-card__title', room.title ?? room.id ?? ''));
-  top.append(el('span', 'hv-room-card__ago', ago(ctx, room.updatedAt ?? last?.time ?? now, now)));
-  if (onSide) {
-    const side = el('button', 'hv-room-card__side');
-    side.type = 'button';
-    side.setAttribute('aria-label', `${room.title ?? ''} · 侧栏`);
-    side.append(icon('more', 18));
-    side.addEventListener('click', (event) => { event.stopPropagation(); onSide(room.id); });
-    top.append(side);
-  }
-  card.append(top);
-
+  card.querySelector('.hv-room-card__title').textContent = room.title ?? room.id ?? '';
+  card.querySelector('.hv-room-card__ago').textContent = ago(ctx, room.updatedAt ?? last?.time ?? now, now);
+  card.querySelector('.hv-room-card__side')?.setAttribute('aria-label', `${room.title ?? ''} · 侧栏`);
+  const body = card.querySelector('.hv-room-card__body');
+  body.replaceChildren();
   if (tasks.length) {
     const bar = el('div', 'hv-room-card__bar');
     bar.append(renderSegments(ctx, room));
     bar.append(el('span', 'hv-room-card__count', `${done}/${tasks.length}`));
-    card.append(bar);
+    body.append(bar);
   }
 
   for (const { seat, cell } of atWork.slice(0, mine ? 1 : 2)) {
     const row = el('div', 'hv-room-card__work');
     row.append(glyphFor(seat));
     row.append(el('span', 'hv-room-card__worktext', nowText(ctx, cell, now) ?? cell.task?.title ?? tx(ctx, 'roomLiveThinking')));
-    card.append(row);
+    body.append(row);
   }
 
   if (mine || !last) {
-    card.append(el('p', 'hv-room-card__status hv-room-card__status--mine', status));
+    body.append(el('p', 'hv-room-card__status hv-room-card__status--mine', status));
   } else {
     const say = el('p', 'hv-room-card__status');
     const who = speaker ? seatName(speaker) : tx(ctx, 'hiveYou');
     say.append(el('strong', '', `${who}  `), said || status);
-    card.append(say);
+    body.append(say);
   }
 
-  card.addEventListener('click', () => onOpen && onOpen(room.id));
-  card.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onOpen && onOpen(room.id); }
-  });
   return card;
 }
 
 /** 横向（窄屏）/竖排（宽屏左栏）的一列群卡。 */
-export function renderRooms(ctx, model, now, handlers = {}) {
-  const rooms = listOf(model && model.rooms);
-  const root = el('div', 'hv-rooms');
-  if (rooms.length === 1) root.classList.add('hv-rooms--single');
-  for (const room of rooms) root.append(renderRoomCard(ctx, room, model, now, handlers));
+export function renderRooms(ctx, model, now, handlers = {}, root = el('div', 'hv-rooms')) {
+  const rooms = listOf(model.rooms);
+  root.classList.toggle('hv-rooms--single', rooms.length === 1);
+  if (rooms.length === root.children.length && rooms.every((room, i) => room.id === root.children[i].dataset.room)) {
+    rooms.forEach((room, i) => renderRoomCard(ctx, room, model, now, handlers, root.children[i]));
+  } else {
+    root.replaceChildren(...rooms.map((room) => renderRoomCard(ctx, room, model, now, handlers)));
+  }
   return root;
 }
 

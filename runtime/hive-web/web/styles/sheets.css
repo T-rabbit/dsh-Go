@@ -132,6 +132,22 @@
   bottom: var(--kb-inset, 0px);
 }
 :root.is-kb .hw-new-room, :root.is-kb .hw-seat-config { padding-bottom: 18px; }
+:root.is-kb .hw-login {
+  position: fixed; inset: var(--app-top, 0px) 0 var(--kb-inset, 0px); margin: auto;
+  height: max-content; max-height: calc(var(--app-h, 100dvh) - 16px); overflow-y: auto; padding-block: 12px;
+}
+:root.is-kb .hw-login-mark { display: none; }
+/* Keep the submit button in view together with the field. */
+:root.is-kb .hw-login-input { margin: 8px 0; scroll-margin-bottom: 64px; }
+@media (min-width: 500px) and (orientation: landscape) {
+  :root.is-kb .hw-login { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; }
+  :root.is-kb .hw-login h1 { grid-column: 1 / -1; font-size: 20px; margin: 0; }
+  :root.is-kb .hw-login p { grid-column: 1 / -1; }
+  :root.is-kb .hw-login-input { margin: 0; scroll-margin-bottom: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hw-login, .hw-login-input { transition-duration: 0s !important; }
+}
 @media (pointer: coarse) {
   .hw-modal input.hw-input:not([type="checkbox"]):not([type="radio"]),
   .hw-modal input.hw-seat-name-input:not([type="checkbox"]):not([type="radio"]),

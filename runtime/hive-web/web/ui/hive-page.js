@@ -57,9 +57,12 @@ export function mountHive(root, ctx) {
   newButton.addEventListener('click', () => ctx.openNew && ctx.openNew());
   counts.append(el('span', 'hv-counts__text'), newButton);
 
-  const waiting = el('div', 'hv-waiting');
+  const asksHost = el('div', 'hv-asks');
+  const waitsHost = el('div', 'hv-waits');
+  const waiting = el('div', 'hv-waiting', asksHost, waitsHost);
   const roomsLabel = sectionLabel(tx(ctx, 'desktopHiveRooms') === 'desktopHiveRooms' ? ctx.tr('群', 'Rooms') : tx(ctx, 'desktopHiveRooms'), 0, 'hv-label--rooms');
-  const roomsHost = el('div', 'hv-rooms-host');
+  const roomsRow = el('div', 'hv-rooms');
+  const roomsHost = el('div', 'hv-rooms-host', roomsRow);
   left.append(title, counts, waiting, roomsLabel, roomsHost);
 
   const mapHost = el('div', 'hv-map-host');
@@ -102,6 +105,7 @@ export function mountHive(root, ctx) {
   let now = (live && Number.isFinite(live.now)) ? live.now : Date.now();
   let clockTimer = 0;
   let playTimer = 0;
+  const waitingSig = {};
   let destroyed = false;
   let wide = typeof matchMedia === 'function' ? matchMedia(`(min-width: ${WIDE_MIN}px)`).matches : false;
 
@@ -180,32 +184,53 @@ export function mountHive(root, ctx) {
   }
 
   function renderWaiting(model) {
-    waiting.replaceChildren();
-    if (head != null) { waiting.hidden = true; return; }
-    const asking = listOf(model.sessions).filter((session) => Array.isArray(session.asks) && session.asks.length);
-    if (asking.length) {
-      try { waiting.append(renderAsks(ctx, asking)); } catch { /* 审批卡不可用时仍可进会话 */ }
+    if (head != null) {
+      waitingSig.waits = 'replay';
+      waiting.hidden = true;
+      return;
     }
-    for (const session of listOf(model.sessions)) {
-      if (Array.isArray(session.asks) && session.asks.length) continue;
-      if (!session.waiting) continue;
+    const sessions = listOf(model.sessions);
+    const rooms = listOf(model.rooms);
+    const asking = sessions.filter((s) => s.asks?.length);
+    const held = sessions.filter((s) => s.waiting && !s.asks?.length);
+    const questions = rooms.filter((room) => room.question);
+    // 待答输入和跳转按钮独立刷新，时钟或其他房间的待办变化都不应打断输入。
+    const asks = JSON.stringify([ctx.lang, asking.map((s) => [
+      s.key, s.name ?? s.label, s.agent, s.room, rooms.find((r) => r.id === s.room)?.title,
+      s.asks.map((a) => [a.id, a.kind, a.title, a.text, a.free, a.options]),
+    ])]);
+    const waits = JSON.stringify([ctx.lang,
+      held.map((s) => [s.key, s.name ?? s.label]),
+      questions.map(({ id, title, question: q }) => [id, title, q.id, q.rev, q.title, q.options]),
+    ]);
+    if (asks === waitingSig.asks && waits === waitingSig.waits) return;
+    waiting.hidden = !asking.length && !held.length && !questions.length;
+    if (asks !== waitingSig.asks) {
+      asksHost.replaceChildren();
+      if (asking.length) {
+        try { asksHost.append(renderAsks(ctx, asking)); } catch { /* 审批卡不可用时仍可进会话 */ }
+      }
+      waitingSig.asks = asks;
+    }
+    if (waits === waitingSig.waits) return;
+    waitingSig.waits = waits;
+    waitsHost.replaceChildren();
+    for (const session of held) {
       const row = el('button', 'hv-question hv-question--wait');
       row.type = 'button';
       row.append(el('span', 'hv-question__title', tx(ctx, 'hiveWaitsForYou')));
       row.append(el('span', 'hv-question__room', session.name ?? session.label ?? ''));
       row.addEventListener('click', () => ctx.go && ctx.go('session', session.key));
-      waiting.append(row);
+      waitsHost.append(row);
     }
-    for (const room of listOf(model.rooms)) {
-      if (!room.question) continue;
+    for (const room of questions) {
       const row = el('button', 'hv-question');
       row.type = 'button';
       row.append(el('span', 'hv-question__title', tx(ctx, 'hiveWaitsOn', { task: room.question.title ?? '' })));
       row.append(el('span', 'hv-question__room', room.title ?? ''));
       row.addEventListener('click', () => ctx.go && ctx.go('room', room.id));
-      waiting.append(row);
+      waitsHost.append(row);
     }
-    waiting.hidden = waiting.childNodes.length === 0;
   }
 
   function renderLiveBlock(model) {
@@ -252,14 +277,12 @@ export function mountHive(root, ctx) {
     // 群卡
     const rooms = listOf(model.rooms);
     roomsLabel.hidden = rooms.length === 0;
-    if (rooms.length) roomsLabel.querySelector('.hv-label__count').textContent = String(rooms.length);
-    roomsHost.replaceChildren();
-    if (rooms.length) {
-      roomsHost.append(renderRooms(ctx, model, now, {
-        onOpen: (id) => ctx.go && ctx.go('room', id),
-        onSide: (id) => ctx.openSide && ctx.openSide(id),
-      }));
-    }
+    roomsHost.hidden = rooms.length === 0;
+    roomsLabel.querySelector('.hv-label__count').textContent = String(rooms.length);
+    renderRooms(ctx, model, now, {
+      onOpen: (id) => ctx.go && ctx.go('room', id),
+      onSide: (id) => ctx.openSide && ctx.openSide(id),
+    }, roomsRow);
 
     renderLiveBlock(model);
 

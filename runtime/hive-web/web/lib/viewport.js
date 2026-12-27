@@ -60,7 +60,7 @@ export function installViewportSync(win = globalThis.window, doc = globalThis.do
     if (keyboard && shell?.dataset?.route === 'room' && win.scrollY) {
       win.scrollTo?.(0, 0);
     }
-    if (keyboard && editableFocused && doc.activeElement?.closest?.('dialog, .hw-modal')) {
+    if (keyboard && editableFocused && doc.activeElement?.closest?.('dialog, .hw-modal, .hv-waiting, .hw-login')) {
       doc.activeElement.scrollIntoView?.({ block: 'nearest' });
     }
   };

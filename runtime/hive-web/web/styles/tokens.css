@@ -213,6 +213,9 @@ input:not([type="checkbox"]):not([type="radio"]), select, textarea {
   font: inherit;
 }
 textarea { min-height: 88px; resize: vertical; }
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]), textarea { font-size: 16px; }
+}
 ::placeholder { color: var(--muted); }
 
 /* ── shared classes ─────────────────────────────────────────────────────── */
