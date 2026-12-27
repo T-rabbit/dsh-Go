@@ -7,15 +7,14 @@ import { agentIcon } from '../lib/brand.js';
 
 const L = (ctx, key, params) => (typeof ctx.t === 'function' ? ctx.t(key, params ?? {}) : key);
 
-function segBar(room) {
-  const box = el('span', 'rm-segments');
+function segBar(box, room) {
+  box.textContent = '';
   for (const task of room.tasks ?? []) {
     const seg = el('span', 'rm-seg rm-seg-' + (task.state || 'open'));
     const part = task.state === 'done' ? 1 : (task.steps?.length ? (task.step ?? 0) / task.steps.length : 0);
     seg.style.setProperty('--part', String(part));
     box.append(seg);
   }
-  return box;
 }
 
 function seatName(seat) {
@@ -27,22 +26,39 @@ function cellFor(model, room, seatId) {
   return (model.cells ?? []).find((c) => c.id === id) ?? null;
 }
 
+// The same question can appear above the composer, in the dock and in the desktop board.
+export function createRoomAnswer(ctx, roomId) {
+  const pending = new Set();
+  return async (task, text) => {
+    if (pending.has(task)) return false;
+    pending.add(task);
+    try { await ctx.call('room-answer', { room: roomId, task, text }); return true; }
+    catch { return false; }
+    finally { pending.delete(task); }
+  };
+}
+
 /** A text row that sends on Enter or the send key. */
-function inputRow(ctx, placeholder, onSubmit, focusKey, initial = '') {
+function inputRow(ctx, placeholder, onSubmit, onSent) {
   const row = el('div', 'rm-input-row');
   const input = el('input', 'rm-input');
   input.type = 'text';
   input.placeholder = placeholder;
-  input.value = initial;
-  input.dataset.focusKey = focusKey;
   const send = el('button', 'rm-send-inline');
   send.type = 'button';
   send.setAttribute('aria-label', L(ctx, 'hiveSend'));
   send.append(icon('send', 14));
-  const go = () => {
-    const text = input.value.trim();
-    if (!text) return;
-    Promise.resolve(onSubmit(text)).then((ok) => { if (ok) input.value = ''; });
+  const go = async () => {
+    const draft = input.value;
+    const text = draft.trim();
+    if (!text || send.disabled) return;
+    send.disabled = true;
+    try {
+      if (await onSubmit(text) && input.value === draft) {
+        input.value = '';
+        onSent?.();
+      }
+    } finally { send.disabled = false; }
   };
   send.addEventListener('click', go);
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(); } });
@@ -55,74 +71,72 @@ export function createRoomBoard(ctx, roomId, opts = {}) {
   let model = null, room = null;
   let openId = null;
   let folded = !!opts.folded;
-  let adding = false;
-  let addText = '';
-  const sayDraft = new Map();
-  const answerDraft = new Map();
-  let wantFocus = null;
+  const answer = opts.answer ?? createRoomAnswer(ctx, roomId);
+  const editors = new Map();
+
+  function taskInput(task, placeholder, submit) {
+    let editor = editors.get(task.id);
+    if (!editor || editor.state !== task.state) {
+      editor = { state: task.state };
+      editor.row = inputRow(ctx, placeholder, text => editor.submit(text));
+      editors.set(task.id, editor);
+    }
+    editor.submit = submit;
+    editor.row.querySelector('input').placeholder = placeholder;
+    return editor.row;
+  }
 
   const call = async (op, params) => {
     try { await ctx.call(op, params); return true; } catch { return false; }
   };
 
-  function render() {
-    const active = document.activeElement;
-    const activeKey = active && root.contains(active) ? active.dataset?.focusKey || null : null;
-    root.textContent = '';
-    if (!room) return;
-    const tasks = room.tasks ?? [];
-    const done = room.done ?? tasks.filter((t) => t.state === 'done').length;
-
-    if (!opts.bare) {
-      const head = el('div', 'rm-board-head');
-      const title = el('span', 'rm-board-title', L(ctx, 'roomBoard'));
-      const progress = el('span', 'rm-board-progress', L(ctx, 'roomProgress', { total: tasks.length, done }));
-      const foldBtn = el('button', 'rm-board-fold');
-      foldBtn.type = 'button';
-      foldBtn.setAttribute('aria-expanded', String(!folded));
-      foldBtn.append(icon('chevron', 14));
-      foldBtn.addEventListener('click', () => { folded = !folded; render(); });
-      head.append(title, progress, foldBtn);
-      root.append(head);
-      root.append(segBar(room));
-      if (folded) return;
-    }
-
-    const list = el('div', 'rm-board-list');
-    for (const task of tasks) list.append(taskRow(task, tasks));
-    if (tasks.length) root.append(list);
-
-    {
-      const addWrap = el('div', 'rm-board-add');
-      if (!adding) {
-        const addBtn = el('button', 'rm-add-task');
-        addBtn.type = 'button';
-        addBtn.append(icon('plus', 14), el('span', '', L(ctx, 'roomAddTask')));
-        addBtn.addEventListener('click', () => { adding = true; addText = ''; wantFocus = 'rm-add-task'; render(); });
-        addWrap.append(addBtn);
-      } else {
-        const row = inputRow(ctx, L(ctx, 'roomNewTask'), async (text) => {
-          const ok = await call('room-add', { room: roomId, title: text });
-          if (ok) { adding = false; addText = ''; render(); }
-          return ok;
-        }, 'rm-add-task', addText);
-        row.querySelector('input').addEventListener('input', (e) => { addText = e.target.value; });
-        addWrap.append(row);
-      }
-      root.append(addWrap);
-    }
-    const wanted = activeKey || wantFocus;
-    wantFocus = null;
-    if (wanted) focusByKey(wanted);
+  const progress = el('span', 'rm-board-progress');
+  const segments = el('span', 'rm-segments');
+  const foldBtn = el('button', 'rm-board-fold');
+  if (!opts.bare) {
+    foldBtn.type = 'button';
+    foldBtn.append(icon('chevron', 14));
+    foldBtn.addEventListener('click', () => { folded = !folded; render(); });
+    root.append(el('div', 'rm-board-head', el('span', 'rm-board-title', L(ctx, 'roomBoard')), progress, foldBtn), segments);
   }
 
-  function focusByKey(key) {
-    for (const node of root.querySelectorAll('[data-focus-key]')) {
-      if (node.dataset.focusKey === key) {
-        node.focus();
-        try { if (node.setSelectionRange && node.value != null) node.setSelectionRange(node.value.length, node.value.length); } catch { /* noop */ }
-        return;
-      }
+  // Keep the add editor mounted independently of the live task list, including during a submit.
+  const list = el('div', 'rm-board-list');
+  const addBtn = el('button', 'rm-add-task', icon('plus', 14), el('span', '', L(ctx, 'roomAddTask')));
+  const addWrap = el('div', 'rm-board-add', addBtn);
+  addBtn.type = 'button';
+  addBtn.addEventListener('click', () => {
+    const row = inputRow(ctx, L(ctx, 'roomNewTask'),
+      title => call('room-add', { room: roomId, title }), () => addWrap.replaceChildren(addBtn));
+    addWrap.replaceChildren(row);
+    row.querySelector('input').focus();
+  });
+  root.append(list, addWrap);
+
+  function render() {
+    root.hidden = !room;
+    if (!room) return;
+    const tasks = room.tasks ?? [];
+    if (!opts.bare) {
+      const done = room.done ?? tasks.filter((t) => t.state === 'done').length;
+      progress.textContent = L(ctx, 'roomProgress', { total: tasks.length, done });
+      foldBtn.setAttribute('aria-expanded', String(!folded));
+      segBar(segments, room);
+    }
+    addWrap.hidden = folded;
+    list.hidden = folded || !tasks.length;
+    for (const [id, editor] of editors) {
+      if (!tasks.some(task => task.id === id && task.state === editor.state)) editors.delete(id);
+    }
+    const active = document.activeElement;
+    const selection = list.contains(active) && active.selectionStart != null
+      ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
+    list.textContent = '';
+    if (folded) return;
+    for (const task of tasks) list.append(taskRow(task, tasks));
+    if (selection && list.contains(active)) {
+      active.focus({ preventScroll: true });
+      active.setSelectionRange(...selection);
     }
   }
 
@@ -212,14 +226,8 @@ export function createRoomBoard(ctx, roomId, opts = {}) {
     if (task.state === 'doing') {
       const seat = (room.seats ?? []).find((s) => s.id === task.who);
       if (seat) {
-        const draft = sayDraft.get(task.id) ?? '';
-        const row = inputRow(ctx, L(ctx, 'roomAddTo', { agent: seatName(seat) }), async (text) => {
-          const ok = await call('room-say', { room: roomId, text: L(ctx, 'roomAbout', { task: task.title, text }), to: seat.id });
-          if (ok) sayDraft.delete(task.id);
-          return ok;
-        }, 'rm-say-' + task.id, draft);
-        row.querySelector('input').addEventListener('input', (e) => sayDraft.set(task.id, e.target.value));
-        box.append(row);
+        box.append(taskInput(task, L(ctx, 'roomAddTo', { agent: seatName(seat) }), text =>
+          call('room-say', { room: roomId, text: L(ctx, 'roomAbout', { task: task.title, text }), to: seat.id })));
       }
     }
     return box;
@@ -236,19 +244,12 @@ export function createRoomBoard(ctx, roomId, opts = {}) {
         const btn = el('button', 'rm-choice');
         btn.type = 'button';
         btn.textContent = label;
-        btn.addEventListener('click', () => call('room-answer', { room: roomId, task: task.id, text: label }));
+        btn.addEventListener('click', () => answer(task.id, label));
         choices.append(btn);
       }
       box.append(choices);
     }
-    const draft = answerDraft.get(task.id) ?? '';
-    const row = inputRow(ctx, L(ctx, 'hiveAskOwnWords'), async (text) => {
-      const ok = await call('room-answer', { room: roomId, task: task.id, text });
-      if (ok) answerDraft.delete(task.id);
-      return ok;
-    }, 'rm-answer-' + task.id, draft);
-    row.querySelector('input').addEventListener('input', (e) => answerDraft.set(task.id, e.target.value));
-    box.append(row);
+    box.append(taskInput(task, L(ctx, 'hiveAskOwnWords'), text => answer(task.id, text)));
     return box;
   }
 

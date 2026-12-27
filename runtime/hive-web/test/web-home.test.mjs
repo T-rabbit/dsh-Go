@@ -2,42 +2,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { installDOM } from './web-dom.mjs';
 import { installViewportSync } from '../web/lib/viewport.js';
 import { mountHive } from '../web/ui/hive-page.js';
 import { createTimeline } from '../web/ui/hive-timeline.js';
 
 const css = name => readFileSync(new URL('../web/styles/' + name + '.css', import.meta.url), 'utf8');
-
-function installDOM(t) {
-  class Node {
-    className = '';
-    childNodes = [];
-    dataset = {};
-    listeners = {};
-    classList = { add() {}, toggle() {} };
-    style = { setProperty(key, value) { this[key] = value; } };
-    get children() { return this.childNodes; }
-    append(...nodes) { this.childNodes.push(...nodes); }
-    replaceChildren(...nodes) { this.childNodes = nodes; }
-    querySelector(selector) {
-      for (const child of this.childNodes) {
-        if (child.className.split(' ').includes(selector.slice(1))) return child;
-        const nested = child.querySelector(selector);
-        if (nested) return nested;
-      }
-      return null;
-    }
-    getContext() { return { setTransform() {} }; }
-    setAttribute(name, value) { this[name] = value; }
-    addEventListener(type, fn) { this.listeners[type] = fn; }
-    removeEventListener() {}
-    remove() {}
-  }
-  const previous = { Node: globalThis.Node, document: globalThis.document };
-  t.after(() => Object.assign(globalThis, previous));
-  const make = () => new Node();
-  Object.assign(globalThis, { Node, document: { createElement: make, createElementNS: make, createTextNode: make } });
-}
 
 function home(t) {
   installDOM(t);
@@ -71,6 +41,34 @@ test('the home clock and unrelated feed changes keep the same answer editor and 
     assert.deepEqual([input.value, input.selectionStart, input.selectionEnd], ['保留草稿与选区', 2, 4]);
     assert.equal(find('.hv-rooms').scrollLeft, 450);
   }
+});
+
+test('new questions, reordering, and removal leave an unrelated draft connected and selected', t => {
+  const { find, model, view } = home(t);
+  const editor = find('.rm-input');
+  editor.focus();
+  editor.value = '保留草稿与选区';
+  editor.setSelectionRange(2, 4);
+  const scrolls = [];
+  editor.getBoundingClientRect = () => ({ left: 0, height: 40, width: 80,
+    top: find('.hv-asks').querySelectorAll('input').indexOf(editor) * 180 });
+  editor.scrollIntoView = opts => scrolls.push(opts.block);
+  document.elementFromPoint = () => editor;
+  const other = key => ({ key, asks: [{ id: 'q', kind: 'question', title: key, free: true }] });
+  const [first] = model.sessions;
+  for (const sessions of [[first, other('b')], [other('b'), first], [first, other('b')],
+    [other('c'), other('b'), first], [first]]) {
+    view.update({ ...model, sessions: structuredClone(sessions) });
+    const inputs = find('.hv-asks').querySelectorAll('input');
+    assert.equal(inputs[sessions.indexOf(first)], editor);
+    assert.equal(inputs.length, sessions.length);
+    assert.equal(document.activeElement, editor);
+    assert.deepEqual([editor.value, editor.selectionStart, editor.selectionEnd], ['保留草稿与选区', 2, 4]);
+  }
+  assert.deepEqual(scrolls, Array(4).fill('nearest'));
+  document.elementFromPoint = () => null;
+  view.update({ ...model, sessions: [other('c'), first] });
+  assert.equal(scrolls.length, 4);
 });
 
 test('content and action changes refresh waiting cards, replay hides them and live restores them', t => {

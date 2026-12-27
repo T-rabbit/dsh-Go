@@ -51,12 +51,12 @@ const ctx = {
   toast,
   go,
   back() { if (location.hash && location.hash !== '#/hive') history.back(); else go('hive'); },
-  modal(content, className = '') { return openModal(content, className); },
+  modal: openModal,
   onModel(listener) { modelListeners.add(listener); return () => modelListeners.delete(listener); },
   openSide(roomId, onRecipient) { return openSide(ctx, roomId, onRecipient); },
   openNew(roomId, opts) { return openNew(ctx, roomId, opts); },
   openSeat(roomId, seatId) { return openSeat(ctx, roomId, seatId); },
-  setStyle(next) { style = next; ctx.style = next; writeTalkStyle(next); rerender(); },
+  setStyle(next) { style = next; ctx.style = next; writeTalkStyle(next); currentView?.update?.(ctx.model); },
   async pickFiles(files) {
     const list = Array.from(files || []);
     return Promise.all(list.map(async file => ({
@@ -273,7 +273,10 @@ function openMenu() {
 
 menuBtn.addEventListener('click', openMenu);
 plusBtn.addEventListener('click', () => ctx.openNew && ctx.openNew());
-window.addEventListener('hashchange', rerender);
+window.addEventListener('hashchange', () => {
+  for (const close of [...openModals].reverse()) close();
+  rerender();
+});
 
 function setConn(status) {
   conn.dataset.status = status;
@@ -289,14 +292,21 @@ function toast(text) {
   setTimeout(() => node.remove(), 2600);
 }
 
-function openModal(content, className = '') {
+function openModal(content, className = '', onClose) {
   const dialog = document.createElement('dialog');
   dialog.className = 'hw-modal' + (className ? ' ' + className : '');
   const closer = document.createElement('button');
   closer.type = 'button'; closer.className = 'hw-modal-close'; closer.setAttribute('aria-label', ctx.tr('关闭', 'Close'));
   closer.append(icon('close', 18));
   dialog.append(closer, content);
-  const close = () => { if (dialog.open) dialog.close(); dialog.remove(); openModals.delete(close); };
+  const close = () => {
+    // Native close events can arrive after a button, cancel or route change already cleaned up.
+    if (!openModals.delete(close)) return;
+    if (dialog.open) dialog.close();
+    dialog.remove();
+    onClose?.();
+  };
+  dialog.addEventListener('close', close);
   closer.addEventListener('click', close);
   dialog.addEventListener('click', event => { if (event.target === dialog) close(); });
   dialog.addEventListener('cancel', event => { event.preventDefault(); close(); });
@@ -340,9 +350,7 @@ async function showFile(roomId, file, taskId) {
     const link = el('a', 'primary hw-file-download', ctx.tr('下载', 'Download'));
     link.href = url; link.download = result.name || file?.name || 'file';
     box.append(link);
-    const close = ctx.modal(box, 'hw-file-modal');
-    const oldClose = close;
-    return () => { URL.revokeObjectURL(url); oldClose(); };
+    return ctx.modal(box, 'hw-file-modal', () => URL.revokeObjectURL(url));
   } catch (error) { toast(error?.message || String(error)); }
 }
 

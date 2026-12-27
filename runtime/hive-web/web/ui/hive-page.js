@@ -11,7 +11,7 @@ import { createHivePanel } from './hive-panel.js';
 import { renderLive } from './hive-live.js';
 import { renderRooms, renderFirstRoom } from './hive-rooms.js';
 import { hiveNews, renderNews, tx, ago, listOf } from './hive-news.js';
-import { renderAsks } from './hive-asks.js';
+import { createAsks } from './hive-asks.js';
 
 const SPAN = 3600 * 1000;
 const WIDE_MIN = 960;
@@ -57,7 +57,8 @@ export function mountHive(root, ctx) {
   newButton.addEventListener('click', () => ctx.openNew && ctx.openNew());
   counts.append(el('span', 'hv-counts__text'), newButton);
 
-  const asksHost = el('div', 'hv-asks');
+  const askCards = createAsks(ctx);
+  const asksHost = el('div', 'hv-asks', askCards.el);
   const waitsHost = el('div', 'hv-waits');
   const waiting = el('div', 'hv-waiting', asksHost, waitsHost);
   const roomsLabel = sectionLabel(tx(ctx, 'desktopHiveRooms') === 'desktopHiveRooms' ? ctx.tr('群', 'Rooms') : tx(ctx, 'desktopHiveRooms'), 0, 'hv-label--rooms');
@@ -206,9 +207,14 @@ export function mountHive(root, ctx) {
     if (asks === waitingSig.asks && waits === waitingSig.waits) return;
     waiting.hidden = !asking.length && !held.length && !questions.length;
     if (asks !== waitingSig.asks) {
-      asksHost.replaceChildren();
-      if (asking.length) {
-        try { asksHost.append(renderAsks(ctx, asking)); } catch { /* 审批卡不可用时仍可进会话 */ }
+      // Keep a visible answer in reach when another card moves ahead of it. If the
+      // person scrolled away while typing, leave their reading position alone.
+      const field = document.activeElement;
+      const rect = asksHost.contains(field) && field.type === 'text' ? field.getBoundingClientRect() : null;
+      const visible = rect && document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2) === field;
+      askCards.update(asking);
+      if (visible && field === document.activeElement && field.getBoundingClientRect().top !== rect.top) {
+        field.scrollIntoView({ block: 'nearest' });
       }
       waitingSig.asks = asks;
     }

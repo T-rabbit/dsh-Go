@@ -32,6 +32,17 @@ export function button(label, onClick, className = '') {
   return node;
 }
 
+// Moving a focused subtree with append/insertBefore ends IME composition. Move its siblings instead.
+export function syncChildren(parent, elements) {
+  const wanted = new Set(elements);
+  for (const child of [...parent.children]) if (!wanted.has(child)) child.remove();
+  let next = parent.firstElementChild;
+  for (const child of elements) {
+    if (child === next || child.contains(document.activeElement)) next = child.nextElementSibling;
+    else parent.insertBefore(child, next);
+  }
+}
+
 const ICONS = {
   plus: 'M12 5v14M5 12h14',
   back: 'M15 5l-7 7 7 7',

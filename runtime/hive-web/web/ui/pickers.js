@@ -40,7 +40,6 @@ async function fetchDir(path = '', { hidden = false } = {}) {
   if (!resp.ok) {
     throw new Error(body?.error?.message || `HTTP ${resp.status}`);
   }
-  if (Array.isArray(body?.presets)) presetCache = body.presets;
   return body;
 }
 
@@ -48,7 +47,8 @@ async function loadDirPresets() {
   if (presetCache) return presetCache;
   try {
     const data = await fetchDir('');
-    return Array.isArray(data?.presets) ? data.presets : [];
+    if (Array.isArray(data?.presets)) presetCache = data.presets;
+    return presetCache ?? [];
   } catch {
     return [];
   }
@@ -176,17 +176,21 @@ export function openDirBrowser(ctx, { initialPath = '', onPick } = {}) {
     }
   };
 
+  let reqSeq = 0;
   const load = async (path) => {
+    const seq = ++reqSeq;
     state.loading = true;
     pickBtn.disabled = true;
     renderList();
     try {
       const data = await fetchDir(path, { hidden: hiddenToggle.checked });
+      if (seq !== reqSeq) return;
       state.path = data.path;
       state.parent = data.parent ?? null;
       state.entries = Array.isArray(data.entries) ? data.entries : [];
       state.truncated = Boolean(data.truncated);
       state.presets = Array.isArray(data.presets) ? data.presets : [];
+      if (Array.isArray(data.presets)) presetCache = data.presets;
       currentCode.textContent = state.path;
       upBtn.disabled = !state.parent;
       pickBtn.disabled = false;
@@ -194,37 +198,22 @@ export function openDirBrowser(ctx, { initialPath = '', onPick } = {}) {
       renderPresets();
       renderCrumbs();
     } catch (err) {
-      if (path) {
-        ctx.toast?.(err?.message || String(err));
-        if (state.path !== path) { state.loading = false; pickBtn.disabled = !state.path; renderList(); return; }
-        try {
-          const data = await fetchDir('', { hidden: hiddenToggle.checked });
-          state.path = data.path;
-          state.parent = data.parent ?? null;
-          state.entries = Array.isArray(data.entries) ? data.entries : [];
-          state.truncated = Boolean(data.truncated);
-          state.presets = Array.isArray(data.presets) ? data.presets : [];
-          currentCode.textContent = state.path;
-          upBtn.disabled = !state.parent;
-          pickBtn.disabled = false;
-          renderPresets();
-          renderCrumbs();
-        } catch (err2) {
-          ctx.toast?.(err2?.message || String(err2));
-        }
-      } else {
-        ctx.toast?.(err?.message || String(err));
-      }
+      if (seq !== reqSeq) return;
+      ctx.toast?.(err?.message || String(err));
+      if (path && path === state.path) return load('');
+      pickBtn.disabled = !path || !state.path;
     } finally {
-      state.loading = false;
-      renderList();
+      if (seq === reqSeq) {
+        state.loading = false;
+        renderList();
+      }
     }
   };
 
   filter.addEventListener('input', renderList);
   hiddenToggle.addEventListener('change', () => void load(state.path));
 
-  close = ctx.modal(box, 'hw-dir-modal');
+  close = ctx.modal(box, 'hw-dir-modal', () => { reqSeq++; });
   void load(initialPath || '');
   return close;
 }

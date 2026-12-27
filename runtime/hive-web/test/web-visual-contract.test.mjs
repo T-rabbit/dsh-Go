@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { installDOM } from './web-dom.mjs';
 
 const src = path => readFileSync(new URL(`../web/${path}`, import.meta.url), 'utf8');
 
@@ -199,24 +200,9 @@ test('stop sits in the front row, with a smaller circle and a full 44px touch ta
   assert.match(src('ui/room-dock.js'), /icon\('stop', 12\)/);
 });
 
-function installRoomDOM(t) {
-  class Node extends EventTarget {
-    children = [];
-    dataset = {};
-    style = { setProperty() {} };
-    set textContent(_) { this.children = []; }
-    append(...nodes) { this.children.push(...nodes); }
-    setAttribute() {}
-  }
-  const previous = { Node: globalThis.Node, document: globalThis.document };
-  t.after(() => Object.assign(globalThis, previous));
-  const make = () => new Node();
-  Object.assign(globalThis, { Node, document: { createElement: make, createElementNS: make, createTextNode: make } });
-}
-
 test('a delayed scroll event from the last pin preserves bottom tracking, but reading history cancels it', async t => {
   const { createRoomTalk } = await import('../web/ui/room-talk.js');
-  installRoomDOM(t);
+  installDOM(t);
   const talk = createRoomTalk({}, 'r');
   const [list] = talk.el.children;
   let top = 0;
@@ -240,7 +226,7 @@ test('a delayed scroll event from the last pin preserves bottom tracking, but re
 
 test('stop clears on pause, completion, busy-to-idle without a task, and room removal', async t => {
   const { createRoomDock } = await import('../web/ui/room-dock.js');
-  installRoomDOM(t);
+  installDOM(t);
   const dock = createRoomDock({}, 'r');
   const stop = dock.el.children.find(node => node.className === 'rm-stop');
   const update = (busy, state, paused = false) => {

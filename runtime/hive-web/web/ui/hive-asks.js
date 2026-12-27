@@ -1,7 +1,7 @@
 // What waits for the person, docked above the composer: a permission card (allow once, deny,
 // always allow, deny with a reason) and a question card (its choices plus words of their own).
 // renderAsks(ctx, sessions) builds the block for the asks of the given sessions.
-import { el, icon } from '../lib/dom.js';
+import { el, icon, syncChildren } from '../lib/dom.js';
 import { avatarFor } from '../lib/brand.js';
 
 const L = (ctx, key, params) => (typeof ctx.t === 'function' ? ctx.t(key, params ?? {}) : key);
@@ -52,10 +52,11 @@ function collect(ctx, sessions) {
   return found;
 }
 
-export function renderAsks(ctx, sessions, opts = {}) {
-  const items = collect(ctx, sessions);
+export function createAsks(ctx, opts = {}) {
+  let items = [];
+  let cards = new Map();
   const root = el('div', 'rm-asks');
-  if (!items.length) { root.hidden = true; return root; }
+  root.hidden = true;
 
   let showAll = false;
   let approving = false;
@@ -251,23 +252,47 @@ export function renderAsks(ctx, sessions, opts = {}) {
   }
 
   function layout() {
-    root.textContent = '';
+    root.hidden = !items.length;
+    const children = [];
     const permissions = items.filter((item) => item.ask.kind === 'permission');
-    if (opts.titled !== false || permissions.length >= 2) root.append(head(permissions));
+    if (items.length && (opts.titled !== false || permissions.length >= 2)) children.push(head(permissions));
+    const keyOf = item => JSON.stringify([item.key, item.ask.id]);
+    // A newly inserted question can push a draft below the two-card preview.
+    if (items.length <= 2) showAll = false;
+    if (!showAll) showAll = items.slice(2).some(item => {
+      const card = cards.get(keyOf(item))?.card;
+      return card?.contains(document.activeElement) || card?.querySelector('input')?.value;
+    });
     const shown = showAll ? items : items.slice(0, 2);
-    for (const item of shown) root.append(item.ask.kind === 'permission' ? permissionCard(item) : questionCard(item));
+    const next = new Map();
+    for (const item of shown) {
+      const key = keyOf(item);
+      const { ask } = item;
+      const sig = JSON.stringify([ctx.lang, item.name, item.agent, item.where, ask.kind, ask.title, ask.text, ask.free, ask.options]);
+      const old = cards.get(key);
+      const card = old?.sig === sig ? old.card : ask.kind === 'permission' ? permissionCard(item) : questionCard(item);
+      next.set(key, { sig, card });
+      children.push(card);
+    }
+    cards = next;
     const more = items.length - shown.length;
     if (more > 0) {
       const toggle = el('button', 'rm-asks-more');
       toggle.type = 'button';
       toggle.textContent = L(ctx, 'hiveAsksMore', { count: more });
       toggle.addEventListener('click', () => { showAll = true; layout(); });
-      root.append(toggle);
+      children.push(toggle);
     }
+    syncChildren(root, children);
   }
 
-  layout();
-  return root;
+  return { el: root, update(sessions) { items = collect(ctx, sessions); layout(); } };
+}
+
+export function renderAsks(ctx, sessions, opts = {}) {
+  const view = createAsks(ctx, opts);
+  view.update(sessions);
+  return view.el;
 }
 
 export default renderAsks;

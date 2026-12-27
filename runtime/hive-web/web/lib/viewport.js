@@ -23,13 +23,17 @@ export function installViewportSync(win = globalThis.window, doc = globalThis.do
   const vv = win?.visualViewport;
   if (!vv || !doc?.documentElement) return () => {};
   const root = doc.documentElement;
+  const raf = win.requestAnimationFrame ? win.requestAnimationFrame.bind(win) : (fn) => win.setTimeout(fn, 0);
+  const cancel = id => win.cancelAnimationFrame ? win.cancelAnimationFrame(id) : win.clearTimeout?.(id);
   let frame = 0;
+  let revealFrame = 0;
   let lastWidth = Math.round(win.innerWidth || 0);
   let baselineHeight = Math.max(Math.round(win.innerHeight || 0), Math.round(vv.height || 0));
   let editableFocused = isEditable(doc.activeElement);
 
   const apply = () => {
     frame = 0;
+    if (revealFrame) { cancel(revealFrame); revealFrame = 0; }
     const scale = vv.scale ?? 1;
     if (Number.isFinite(scale) && Math.abs(scale - 1) > SCALE_EPS) return;
 
@@ -60,14 +64,20 @@ export function installViewportSync(win = globalThis.window, doc = globalThis.do
     if (keyboard && shell?.dataset?.route === 'room' && win.scrollY) {
       win.scrollTo?.(0, 0);
     }
-    if (keyboard && editableFocused && doc.activeElement?.closest?.('dialog, .hw-modal, .hv-waiting, .hw-login')) {
-      doc.activeElement.scrollIntoView?.({ block: 'nearest' });
+    const field = doc.activeElement;
+    if (keyboard && editableFocused && field?.closest?.('dialog, .hw-modal')) {
+      // A native dialog and its inner scrollport settle after the viewport variables change.
+      revealFrame = raf(() => {
+        revealFrame = 0;
+        if (!frame && doc.activeElement === field) field.scrollIntoView({ block: 'nearest' });
+      });
+    } else if (keyboard && editableFocused && field?.closest?.('.hv-waiting, .hw-login')) {
+      field.scrollIntoView({ block: 'nearest' });
     }
   };
 
   const schedule = () => {
     if (frame) return;
-    const raf = win.requestAnimationFrame ? win.requestAnimationFrame.bind(win) : (fn) => win.setTimeout(fn, 0);
     frame = raf(apply);
   };
 
@@ -88,6 +98,8 @@ export function installViewportSync(win = globalThis.window, doc = globalThis.do
   apply();
 
   return () => {
+    if (frame) cancel(frame);
+    if (revealFrame) cancel(revealFrame);
     vv.removeEventListener?.('resize', schedule);
     vv.removeEventListener?.('scroll', schedule);
     win.removeEventListener?.('resize', schedule);

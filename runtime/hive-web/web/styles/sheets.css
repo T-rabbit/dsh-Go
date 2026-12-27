@@ -2,12 +2,15 @@
 .hw-side-modal { padding: 0; width: min(92vw, 400px); max-width: 400px; height: min(92dvh, 900px); max-height: 92dvh; margin: 0 0 0 auto; border-radius: var(--radius-xl) 0 0 var(--radius-xl); overflow: hidden; }
 .hw-side-sheet, .hw-new-room, .hw-seat-config { color: var(--ink); background: var(--surface); min-height: 0; }
 .hw-side-sheet { display: flex; flex-direction: column; height: 100%; }
-.hw-side-head { display: flex; gap: 12px; align-items: flex-start; padding: 20px 16px 12px 20px; border-bottom: 1px solid var(--line); }
+.hw-side-head { flex: none; padding: 20px 64px 12px 20px; border-bottom: 1px solid var(--line); }
 .hw-side-heading { flex: 1; min-width: 0; }
 .hw-side-heading h2, .hw-new-room h2, .hw-seat-config h2 { margin: 0; font-size: 20px; letter-spacing: -.02em; }
+.hw-side-heading h2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; overflow: hidden; }
 .hw-side-heading p { margin: 4px 0 0; }
-.hw-sheet-close { flex: none; }
-.hw-side-scroll { overflow: auto; padding: 0 0 calc(20px + var(--safe-bottom, 0px)); }
+.hw-side-scroll { flex: 1; min-height: 0; overflow: auto; padding: 0 0 calc(20px + var(--safe-bottom, 0px)); }
+.hw-side-scroll, .hw-member-row, .hw-member-main, .hw-member-name, .hw-file-row, .hw-digest-text {
+  min-width: 0; max-width: 100%; overflow-wrap: anywhere;
+}
 .hw-side-figures { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 16px 20px 6px; }
 .hw-side-figures > div { display: flex; flex-direction: column; gap: 2px; }
 .hw-side-figures b { font-variant-numeric: tabular-nums; font-size: 17px; }
@@ -16,8 +19,9 @@
 .hw-side-title { margin: 8px 0 8px; font-weight: 600; }
 .hw-members { display: grid; gap: 3px; }
 .hw-member-row { display: flex; align-items: center; min-height: 44px; gap: 6px; border-bottom: 1px solid var(--line); }
-.hw-member-main { flex: 1; min-width: 0; padding: 10px 4px; text-align: left; background: none; border: 0; color: var(--ink); }
-.hw-member-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hw-member-main { flex: 1; justify-content: flex-start; padding: 10px 4px; text-align: left; background: none; border: 0; color: var(--ink); }
+.hw-member-name { display: inline-flex; align-items: center; gap: 8px; }
+.hw-member-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hw-side-action, .hw-file-row { width: 100%; text-align: left; padding: 10px 0; background: none; border: 0; color: var(--accent); }
 .hw-file-list { display: grid; gap: 2px; }
 .hw-cwd { display: block; overflow-wrap: anywhere; color: var(--muted); font: 12px var(--font-mono, monospace); }
@@ -50,7 +54,6 @@
 .hw-new-room, .hw-seat-config { padding: 22px 20px calc(18px + var(--safe-bottom, 0px)); max-height: min(88dvh, 760px, calc(var(--app-h, 100dvh) - 16px)); overflow: auto; }
 .hw-new-choice label { display: flex; align-items: center; flex: 1; gap: 10px; min-width: 0; min-height: 44px; }
 .hw-new-name { display: inline-flex; align-items: center; gap: 8px; }
-.hw-member-name { display: inline-flex; align-items: center; gap: 8px; }
 .hw-new-choice span, .hw-session-choice span { overflow-wrap: anywhere; min-width: 0; }
 .hw-new-modes { display: flex; gap: 3px; padding: 3px; border-radius: 12px; background: var(--soft); }
 .hw-new-modes label { position: relative; flex: 1; text-align: center; cursor: pointer; }
@@ -132,6 +135,7 @@
   bottom: var(--kb-inset, 0px);
 }
 :root.is-kb .hw-new-room, :root.is-kb .hw-seat-config { padding-bottom: 18px; }
+:root.is-kb .hw-modal :is(input, textarea) { scroll-margin-block: 8px; }
 :root.is-kb .hw-login {
   position: fixed; inset: var(--app-top, 0px) 0 var(--kb-inset, 0px); margin: auto;
   height: max-content; max-height: calc(var(--app-h, 100dvh) - 16px); overflow-y: auto; padding-block: 12px;
@@ -146,7 +150,8 @@
   :root.is-kb .hw-login-input { margin: 0; scroll-margin-bottom: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hw-login, .hw-login-input { transition-duration: 0s !important; }
+  /* A sub-millisecond transition still leaves the scrollport at its old height for a frame. */
+  .hw-modal, .hw-modal *, .hw-login, .hw-login-input { transition-duration: 0s !important; }
 }
 @media (pointer: coarse) {
   .hw-modal input.hw-input:not([type="checkbox"]):not([type="radio"]),

@@ -75,7 +75,18 @@ export function openNew(ctx, roomId, opts = {}) {
     return list;
   };
 
-  const totalPicked = () => [...picked.values()].reduce((a, b) => a + b, 0);
+  const limit = el('p', 'muted hw-seat-limit', TR(ctx, '每个群最多 ' + MAX + ' 个席位', 'Up to ' + MAX + ' seats per room'));
+  limit.setAttribute('role', 'status');
+  const totalSeats = () => {
+    const existing = adding ? ctx.model.rooms.find(room => room.id === roomId)?.seats?.length ?? 0 : 0;
+    return [...picked.values()].reduce((a, b) => a + b, existing + selectedSessions.size);
+  };
+  const updateLimit = () => {
+    const full = totalSeats() >= MAX;
+    limit.hidden = !full;
+    for (const check of root.querySelectorAll('input[type="checkbox"]')) check.disabled = full && !check.checked;
+    for (const plus of choices.querySelectorAll('.hw-seat-plus')) plus.disabled = full;
+  };
 
   const chosenMembers = () => [...picked.entries()].flatMap(([key, count]) => {
     const i = key.indexOf('/');
@@ -125,6 +136,7 @@ export function openNew(ctx, roomId, opts = {}) {
       check.type = 'checkbox'; check.id = id; check.name = 'hive-new-agent'; check.value = key; check.checked = count > 0;
       check.addEventListener('change', () => {
         if (check.checked) {
+          if (totalSeats() >= MAX) { check.checked = false; updateLimit(); return; }
           const next = Math.max(1, count);
           picked.set(key, next);
           ensureSeats(key, next);
@@ -138,14 +150,14 @@ export function openNew(ctx, roomId, opts = {}) {
       const nameLabel = el('label', '', name);
       nameLabel.htmlFor = id;
       const plus = button('＋', () => {
-        if (totalPicked() < MAX) {
+        if (totalSeats() < MAX) {
           const next = count + 1;
           picked.set(key, next);
           ensureSeats(key, next);
         }
         paintChoices();
         paintFirst();
-      }, 'icon-btn');
+      }, 'icon-btn hw-seat-plus');
       plus.setAttribute('aria-label', TR(ctx, '再加一个席位', 'Add another seat'));
       const minus = button('−', () => {
         if (count <= 1) {
@@ -219,6 +231,7 @@ export function openNew(ctx, roomId, opts = {}) {
         choices.append(seatsWrap);
       }
     });
+    updateLimit();
   };
 
   const sessions = (ctx.model?.sessions ?? []).filter((session) => !session.room);
@@ -226,14 +239,19 @@ export function openNew(ctx, roomId, opts = {}) {
     const row = el('label', 'hw-session-choice');
     const input = el('input');
     input.type = 'checkbox'; input.name = 'hive-new-session'; input.value = session.key; input.id = `hive-new-session-${sessionIndex++}`;
-    input.addEventListener('change', () => input.checked ? selectedSessions.add(session.key) : selectedSessions.delete(session.key));
+    input.addEventListener('change', () => {
+      if (input.checked && totalSeats() >= MAX) input.checked = false;
+      if (input.checked) selectedSessions.add(session.key);
+      else selectedSessions.delete(session.key);
+      updateLimit();
+    });
     row.append(input, el('span', '', session.title || session.name || session.key));
     sessionBox.append(row);
   }
 
   root.append(title);
   if (!adding) root.append(el('label', 'hw-field-label', L(ctx, 'hiveNewRoomHint')), text);
-  root.append(el('h3', 'hw-new-subtitle', L(ctx, 'hiveNewRoomWho')), choices);
+  root.append(el('h3', 'hw-new-subtitle', L(ctx, 'hiveNewRoomWho')), limit, choices);
   if (sessions.length) root.append(el('details', 'hw-new-existing', el('summary', '', TR(ctx, '拉入已有会话', 'Add existing sessions')), sessionBox));
   if (!adding) {
     const modes = el('div', 'hw-new-modes');
@@ -253,6 +271,13 @@ export function openNew(ctx, roomId, opts = {}) {
   root.append(cwdLabel, dirPicker.el);
   const actions = el('div', 'hw-sheet-actions');
   const submit = button(adding ? L(ctx, 'roomAddMemberAction') : L(ctx, 'hiveNewRoomStart'), async () => {
+    if (submit.disabled) return;
+    // Other members may have joined while the sheet was open.
+    if (totalSeats() > MAX) {
+      updateLimit();
+      limit.scrollIntoView({ block: 'nearest' });
+      return;
+    }
     const members = chosenMembers();
     const seenNames = new Set();
     for (const member of members) {
@@ -266,6 +291,7 @@ export function openNew(ctx, roomId, opts = {}) {
     }
     const pickedCwd = dirPicker.getValue();
     let openedRoom = null;
+    submit.disabled = true;
     try {
       if (adding) {
         const specs = members.map((member) => ({
@@ -292,9 +318,11 @@ export function openNew(ctx, roomId, opts = {}) {
         const result = await ctx.call('room-open', { text: text.value.trim(), members: specs, cwd: pickedCwd || undefined, each: mode === 'each', first: [] });
         openedRoom = result?.room ?? null;
       }
+      if (closed) return;
       close();
       if (openedRoom) ctx.go?.('room', openedRoom);
     } catch (error) { ctx.toast?.(error?.message || String(error)); }
+    finally { submit.disabled = false; }
   }, 'primary');
   actions.append(submit); root.append(actions);
   if (!adding && opts?.agent) {
@@ -308,7 +336,9 @@ export function openNew(ctx, roomId, opts = {}) {
     }
   }
   paintChoices(); paintFirst();
-  const close = ctx.modal(root, 'hw-new-modal');
+  let closed = false;
+  const off = adding ? ctx.onModel?.(updateLimit) : null;
+  const close = ctx.modal(root, 'hw-new-modal', () => { closed = true; off?.(); });
   void loadModelOptions().then((catalog) => {
     modelCatalog = catalog;
     for (const item of renderedControls) {

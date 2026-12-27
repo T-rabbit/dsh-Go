@@ -51,23 +51,22 @@ export function openSeat(ctx, roomId, seatId) {
     dirPicker.el,
   );
   const actions = el('div', 'hw-sheet-actions');
-  actions.append(button(L(ctx, 'roomMemberSave'), async () => {
-    const params = {
-      room: roomId,
-      seat: seatId,
-      name: name.value.trim() || null,
-      model: modelEffort.getModel() || null,
-      effort: modelEffort.getEffort() || null,
-      mode: mode.value,
-      cwd: dirPicker.getValue() || null,
-    };
-    try { await ctx.call('room-seat-config', params); close(); }
+  const submit = async (op, params = {}) => {
+    if (save.disabled) return;
+    save.disabled = remove.disabled = true;
+    try { await ctx.call(op, { room: roomId, seat: seatId, ...params }); close(); }
     catch (error) { ctx.toast?.(error?.message || String(error)); }
-  }, 'primary'));
-  actions.append(button(L(ctx, 'roomSeatRemove'), async () => {
-    try { await ctx.call('room-seat-remove', { room: roomId, seat: seatId }); close(); }
-    catch (error) { ctx.toast?.(error?.message || String(error)); }
-  }, 'danger'));
+    finally { save.disabled = remove.disabled = false; }
+  };
+  const save = button(L(ctx, 'roomMemberSave'), () => submit('room-seat-config', {
+    name: name.value.trim() || null,
+    model: modelEffort.getModel() || null,
+    effort: modelEffort.getEffort() || null,
+    mode: mode.value,
+    cwd: dirPicker.getValue() || null,
+  }), 'primary');
+  const remove = button(L(ctx, 'roomSeatRemove'), () => submit('room-seat-remove'), 'danger');
+  actions.append(save, remove);
   root.append(actions);
   const close = ctx.modal(root, 'hw-seat-modal');
   void loadModelOptions().then((catalog) => modelEffort.updateCatalog(catalog));

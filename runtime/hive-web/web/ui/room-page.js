@@ -3,8 +3,8 @@
 import { el, icon } from '../lib/dom.js';
 import { createRoomTalk } from './room-talk.js';
 import { createRoomDock } from './room-dock.js';
-import { createRoomBoard } from './room-board.js';
-import { renderAsks } from './hive-asks.js';
+import { createRoomAnswer, createRoomBoard } from './room-board.js';
+import { createAsks } from './hive-asks.js';
 import { agentIcon, avatarFor } from '../lib/brand.js';
 import { bindDial } from './hive-dial.js';
 
@@ -32,9 +32,11 @@ export function mountRoom(root, ctx, roomId) {
   let room = null;
   let to = null;
   let files = [];
+  let sending = false;
   let headerSig = '';
   let asksSig = '';
   let waitsSig = '';
+  let questionSig = '';
   let modalBoard = null;
   let unbindDial = null;
 
@@ -45,7 +47,8 @@ export function mountRoom(root, ctx, roomId) {
   const talkHost = el('div', 'rm-talk-host');
   const cards = el('div', 'rm-cards');
   const dockHost = el('div', 'rm-dock-host');
-  const asksHost = el('div', 'rm-asks-host');
+  const askCards = createAsks(ctx, { titled: false });
+  const asksHost = el('div', 'rm-asks-host', askCards.el);
   const waitsHost = el('div', 'rm-waits-host');
   const composerHost = el('div', 'rm-composer-host');
   const boardHost = el('aside', 'rm-board-host');
@@ -59,8 +62,9 @@ export function mountRoom(root, ctx, roomId) {
   root.append(page);
 
   const talk = createRoomTalk(ctx, roomId, { onEnter: (cellId) => enterCell(cellId) });
-  const dock = createRoomDock(ctx, roomId, { onOpenCell: (cell) => enterCell(cell?.id) });
-  const board = createRoomBoard(ctx, roomId, {});
+  const answer = createRoomAnswer(ctx, roomId);
+  const dock = createRoomDock(ctx, roomId, { answer, onOpenCell: (cell) => enterCell(cell?.id) });
+  const board = createRoomBoard(ctx, roomId, { answer });
   talkHost.append(talk.el);
   dockHost.append(dock.el);
   boardHost.append(board.el);
@@ -93,7 +97,7 @@ export function mountRoom(root, ctx, roomId) {
 
   function openBoard() {
     const wrap = el('div', 'rm-board-modal');
-    const modalBoardInst = createRoomBoard(ctx, roomId, {});
+    const modalBoardInst = createRoomBoard(ctx, roomId, { answer });
     wrap.append(modalBoardInst.el);
     if (model) modalBoardInst.update(model);
     modalBoard = modalBoardInst;
@@ -266,7 +270,7 @@ export function mountRoom(root, ctx, roomId) {
 
   function updateSendState() {
     const empty = !input.value.trim() && files.length === 0;
-    sendBtn.disabled = empty;
+    sendBtn.disabled = sending || empty;
     sendBtn.classList.toggle('is-idle', empty);
   }
 
@@ -297,20 +301,30 @@ export function mountRoom(root, ctx, roomId) {
   }
 
   async function sendNow() {
-    if (!room) return;
-    const text = input.value.trim();
+    if (!room || sending) return;
+    const draft = input.value;
+    const text = draft.trim();
     if (!text && files.length === 0) return;
+    const sentFiles = new Set(files);
     const payload = { room: roomId, text: text || L(ctx, 'hiveFilesOnly') };
     if (to) payload.to = to;
     if (files.length) payload.files = files.map((f) => ({ name: f.name, mediaType: f.mediaType, data: f.data }));
+    sending = true;
+    if (document.activeElement === sendBtn) input.focus();
+    updateSendState();
     try {
       await ctx.call('room-say', payload);
-      input.value = '';
-      files = [];
-      autoGrow();
-      renderComposer();
-      input.focus();
+      // The next draft and its attachments can arrive before this acknowledgement.
+      if (input.value === draft) {
+        input.value = '';
+        autoGrow();
+      }
+      files = files.filter(file => !sentFiles.has(file));
     } catch { /* ctx.call already showed the reason; keep what was typed */ }
+    finally {
+      sending = false;
+      renderComposer();
+    }
   }
 
   // ---- asks (session asks, room question, held up) ----
@@ -324,9 +338,8 @@ export function mountRoom(root, ctx, roomId) {
     const sig = JSON.stringify(sessions.map((s) => [s.key ?? s.id, (s.asks ?? []).map((a) => [a.id, a.kind, a.title, a.text, a.free, (a.options ?? []).map((o) => [o.id, o.label, o.kind])])]));
     if (sig === asksSig) return;
     asksSig = sig;
-    asksHost.textContent = '';
     asksHost.hidden = sessions.length === 0;
-    if (sessions.length) asksHost.append(renderAsks(ctx, sessions, { titled: false }));
+    askCards.update(sessions);
   }
 
   function roomQuestionCard(task) {
@@ -346,7 +359,7 @@ export function mountRoom(root, ctx, roomId) {
         const chip = el('button', 'rm-choice');
         chip.type = 'button';
         chip.textContent = label;
-        chip.addEventListener('click', async () => { try { await ctx.call('room-answer', { room: roomId, task: task.id, text: label }); } catch {} });
+        chip.addEventListener('click', () => submit(label));
         choices.append(chip);
       }
       card.append(choices);
@@ -357,13 +370,19 @@ export function mountRoom(root, ctx, roomId) {
     free.placeholder = L(ctx, 'hiveAskOwnWords');
     const send = el('button', 'rm-send-inline');
     send.type = 'button';
+    send.setAttribute('aria-label', L(ctx, 'hiveSend'));
     send.append(icon('send', 14));
-    const submit = async () => {
-      const text = free.value.trim();
-      if (!text) return;
-      try { await ctx.call('room-answer', { room: roomId, task: task.id, text }); free.value = ''; } catch {}
+    const submit = async (choice) => {
+      const draft = free.value;
+      const text = choice ?? draft.trim();
+      if (!text || send.disabled) return;
+      const buttons = card.querySelectorAll('button');
+      for (const btn of buttons) btn.disabled = true;
+      try {
+        if (await answer(task.id, text) && choice == null && free.value === draft) free.value = '';
+      } finally { for (const btn of buttons) btn.disabled = false; }
     };
-    send.addEventListener('click', submit);
+    send.addEventListener('click', () => submit());
     free.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); submit(); } });
     row.append(free, send);
     card.append(row);
@@ -373,20 +392,26 @@ export function mountRoom(root, ctx, roomId) {
   function renderWaits() {
     if (!room) return;
     const waiting = (model?.cells ?? []).filter((c) => c.room === roomId && c.waiting && c.task?.state !== 'need' && (c.asks?.length ?? 0) === 0);
-    const question = room.question ?? null;
-    const sig = JSON.stringify([waiting.map((c) => c.id), question?.id ?? null, question?.rev ?? null]);
+    const question = room.question;
+    const nextQuestion = question ? JSON.stringify([question.id, question.rev, question.who, question.question, question.title, question.options]) : '';
+    if (nextQuestion !== questionSig) {
+      questionSig = nextQuestion;
+      waitsHost.querySelector('.rm-room-question')?.remove();
+      if (question) waitsHost.append(roomQuestionCard(question));
+    }
+    const sig = JSON.stringify(waiting.map((c) => [c.id, c.name]));
     if (sig === waitsSig) return;
     waitsSig = sig;
-    waitsHost.textContent = '';
+    for (const btn of waitsHost.querySelectorAll('.rm-held')) btn.remove();
+    const card = waitsHost.querySelector('.rm-room-question');
     for (const cell of waiting) {
       const btn = el('button', 'rm-held');
       btn.type = 'button';
       btn.append(el('span', 'rm-held-text', L(ctx, 'roomHeldUp', { agent: cell.name || '' })));
       btn.append(el('span', 'rm-held-see', L(ctx, 'roomSee')));
       btn.addEventListener('click', () => enterCell(cell.id));
-      waitsHost.append(btn);
+      waitsHost.insertBefore(btn, card);
     }
-    if (question) waitsHost.append(roomQuestionCard(question));
   }
 
   // ---- update ----

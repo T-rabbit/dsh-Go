@@ -90,7 +90,7 @@ function listOf(value) {
  * The three-part digest: yours / held / done. Uses room.digest when the model provides it,
  * otherwise derives the same three lists from the room's tasks.
  */
-export function renderDigest(ctx, room) {
+export function renderDigest(ctx, room, expanded = {}) {
   let yours = listOf(room?.digest?.yours);
   let held = listOf(room?.digest?.held);
   let done = listOf(room?.digest?.done);
@@ -103,16 +103,15 @@ export function renderDigest(ctx, room) {
   if (!yours.length && !held.length && !done.length) return null;
 
   const box = el('div', 'hw-digest');
-  let all = false;
   const paint = () => {
     box.replaceChildren();
     for (const line of yours) box.append(digestLine(ctx, line, 'yours'));
     for (const line of held) box.append(digestLine(ctx, line, 'held'));
-    for (const line of all ? done : done.slice(0, 3)) box.append(digestLine(ctx, line, 'done'));
-    if (!all && done.length > 3) {
+    for (const line of expanded.digest ? done : done.slice(0, 3)) box.append(digestLine(ctx, line, 'done'));
+    if (!expanded.digest && done.length > 3) {
       const more = el('button', 'hw-digest-more', `+${done.length - 3}`);
       more.type = 'button';
-      more.addEventListener('click', () => { all = true; paint(); });
+      more.addEventListener('click', () => { expanded.digest = true; paint(); });
       box.append(el('div', 'hw-digest-more-wrap', more));
     }
   };
@@ -253,16 +252,15 @@ function subOf(ctx, entry) {
 }
 
 /** The room's hours down an axis: latest first, bursts of five minutes, gaps of thirty dashed. */
-export function renderChronicle(ctx, room, model = ctx?.model) {
+export function renderChronicle(ctx, room, model = ctx?.model, expanded = {}) {
   const entries = chronicleOf(room, model);
   const box = el('div', 'hw-chron');
   if (!entries.length) return box;
   const now = model?.now ?? ctx?.model?.now ?? Date.now();
-  let all = false;
 
   const paint = () => {
     box.replaceChildren();
-    const shown = all ? entries : entries.slice(0, FIRST);
+    const shown = expanded.chronicle ? entries : entries.slice(0, FIRST);
     for (let i = 0; i < shown.length; i++) {
       const entry = shown[i];
       if (entry.gap) {
@@ -284,7 +282,7 @@ export function renderChronicle(ctx, room, model = ctx?.model) {
     if (shown.length < entries.length) {
       const more = el('button', 'hw-chron-more', L(ctx, 'roomChronicleMore', { count: entries.length - shown.length }));
       more.type = 'button';
-      more.addEventListener('click', () => { all = true; paint(); });
+      more.addEventListener('click', () => { expanded.chronicle = true; paint(); });
       box.append(more);
     }
   };

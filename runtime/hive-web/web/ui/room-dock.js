@@ -1,7 +1,7 @@
 // What stands over a room's composer: how the tasks stand, and who is at what right now.
 // They share one deck: the card behind shows its edge, a swipe up or down brings it forward,
 // a tap lays it out upwards where it is. The round red key on the right stops everybody.
-import { el, icon } from '../lib/dom.js';
+import { el, icon, syncChildren } from '../lib/dom.js';
 import { renderLive } from './hive-live.js';
 import { createRoomBoard } from './room-board.js';
 import * as hiveModel from '../lib/state/hive-model.js';
@@ -56,7 +56,7 @@ export function createRoomDock(ctx, roomId, options = {}) {
   });
   root.append(stack, stop);
 
-  const board = createRoomBoard(ctx, roomId, { bare: true });
+  const board = createRoomBoard(ctx, roomId, { bare: true, answer: options.answer });
   let model = null, room = null;
   let front = null;
   let open = null;
@@ -156,32 +156,30 @@ export function createRoomDock(ctx, roomId, options = {}) {
     return box;
   }
 
-  function tasksPanel() {
-    const box = el('div', 'rm-dock-expand rm-dock-tasks-expand');
-    box.append(board.el);
-    return box;
-  }
+  const tasksPanel = el('div', 'rm-dock-expand rm-dock-tasks-expand', board.el);
 
   function render() {
-    stack.textContent = '';
-    stack.hidden = true;
-    stop.hidden = true;
-    if (!room) return;
-    const who = whoOf();
-    const tasks = room.tasks ?? [];
-    const showTasks = room.paused || tasks.length > 0 || stuckOf(model, room) != null;
+    const who = room ? whoOf() : [];
+    const tasks = room?.tasks ?? [];
+    const showTasks = room && (room.paused || tasks.length > 0 || stuckOf(model, room) != null);
     const showLive = who.length > 0;
     const names = [];
     if (showLive) names.push('live');
     if (showTasks) names.push('tasks');
-    if (!names.length) return;
-    stack.hidden = false;
+    stack.hidden = !names.length;
+    if (!names.length) {
+      stack.textContent = '';
+      stop.hidden = true;
+      front = open = null;
+      return;
+    }
     if (!names.includes(front)) front = names[0];
+    const cards = [];
     const others = names.filter((n) => n !== front);
     for (const other of others) {
       const card = other === 'live' ? liveCard(false, who) : tasksCard(false);
       card.addEventListener('click', () => { front = other; open = null; render(); });
-      stack.append(card);
+      cards.push(card);
     }
     const card = front === 'live' ? liveCard(true, who) : tasksCard(true);
     card.addEventListener('click', (ev) => {
@@ -189,8 +187,9 @@ export function createRoomDock(ctx, roomId, options = {}) {
       open = open === front ? null : front;
       render();
     });
-    stack.append(card);
-    if (open === front) stack.append(front === 'live' ? livePanel(who) : tasksPanel());
+    cards.push(card);
+    if (open === front) cards.push(front === 'live' ? livePanel(who) : tasksPanel);
+    syncChildren(stack, cards);
     // The stop key is at hand while somebody works and nothing holds the room still.
     const stuck = stuckOf(model, room);
     const doing = tasks.some((t) => t.state === 'doing');
