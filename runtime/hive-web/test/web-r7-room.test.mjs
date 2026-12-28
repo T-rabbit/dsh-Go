@@ -365,3 +365,105 @@ test('formatBubbleTime, formatDayLabel, day separators, answered timestamps, and
 
   talk.destroy();
 });
+
+test('syncExpandToggles detects 3-line overflow on WebKit where clamped scrollHeight equals clientHeight', t => {
+  installDOM(t);
+  const model = makeRoomModel();
+  const baseTime = new Date(2026, 11, 28, 9, 0, 0).getTime();
+  model.now = baseTime + 60_000;
+  model.events = [
+    {
+      id: 'wk-2line',
+      room: 'r1',
+      kind: 'say',
+      from: 'cell-ning',
+      all: true,
+      text: '两行标题\n行1\n行2',
+      time: baseTime,
+    },
+    {
+      id: 'wk-3line',
+      room: 'r1',
+      kind: 'say',
+      from: 'cell-ning',
+      all: true,
+      text: '三行标题\n行1\n行2\n行3',
+      time: baseTime + 10_000,
+    },
+    {
+      id: 'wk-4line',
+      room: 'r1',
+      kind: 'say',
+      from: 'cell-ning',
+      all: true,
+      text: '四行标题\n行1\n行2\n行3\n行4',
+      time: baseTime + 20_000,
+    },
+    {
+      id: 'wk-long',
+      room: 'r1',
+      kind: 'say',
+      from: 'cell-jiu',
+      all: true,
+      text: '长文标题\n' + '很长的一段续文内容。'.repeat(40),
+      time: baseTime + 30_000,
+    },
+  ];
+
+  const talk = createRoomTalk(makeCtx('zh'), 'r1');
+  const [scroller] = talk.el.children;
+  talk.update(model);
+
+  const previews = talk.el.querySelectorAll('.rm-rest');
+  assert.equal(previews.length, 4);
+
+  // Mock WebKit layout: when .is-clamped is active, scrollHeight === clientHeight (capped at 54px);
+  // removing .is-clamped reveals the true natural height.
+  const specs = [
+    { clamped: 36, natural: 36 },
+    { clamped: 54, natural: 54 },
+    { clamped: 54, natural: 72 },
+    { clamped: 54, natural: 288 },
+  ];
+  previews.forEach((preview, idx) => {
+    const classes = new Set(preview.className.split(/\s+/).filter(Boolean));
+    const syncClassName = () => { preview.className = [...classes].join(' '); };
+    preview.classList = {
+      contains: (cls) => classes.has(cls),
+      add: (cls) => { classes.add(cls); syncClassName(); },
+      remove: (cls) => { classes.delete(cls); syncClassName(); },
+      toggle: (cls, force) => {
+        const on = force === undefined ? !classes.has(cls) : Boolean(force);
+        if (on) classes.add(cls); else classes.delete(cls);
+        syncClassName();
+      },
+    };
+    const heightNow = () => (classes.has('is-clamped') ? specs[idx].clamped : specs[idx].natural);
+    Object.defineProperty(preview, 'clientHeight', { get: heightNow });
+    Object.defineProperty(preview, 'scrollHeight', { get: heightNow });
+    preview.getBoundingClientRect = () => ({ height: heightNow() });
+  });
+
+  // Simulate user scrolled away in history; probing must not lose scrollTop.
+  scroller.scrollHeight = 1200;
+  scroller.clientHeight = 400;
+  scroller.scrollTop = 240;
+  scroller.dispatchEvent(new Event('scroll'));
+
+  talk.syncExpandToggles();
+  const toggles = talk.el.querySelectorAll('.rm-expand-toggle');
+  assert.equal(toggles.length, 4);
+  assert.equal(toggles[0].hidden, true);
+  assert.equal(toggles[1].hidden, true);
+  assert.equal(toggles[2].hidden, false);
+  assert.equal(toggles[3].hidden, false);
+  assert.match(toggles[2].textContent, /查看原文/);
+  assert.match(toggles[3].textContent, /查看原文/);
+  // All previews synchronously restored .is-clamped after probing.
+  for (const preview of previews) {
+    assert.equal(preview.classList.contains('is-clamped'), true);
+  }
+  assert.equal(scroller.scrollTop, 240);
+
+  talk.destroy();
+});

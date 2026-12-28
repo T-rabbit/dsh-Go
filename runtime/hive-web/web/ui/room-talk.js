@@ -514,16 +514,47 @@ export function createRoomTalk(ctx, roomId, options = {}) {
   }
 
   function syncExpandToggles() {
+    if (!clampPairs.length) return;
+    const prevTop = scroller.scrollTop;
     let changed = false;
+    let reflowed = false;
     for (const { preview, toggle } of clampPairs) {
-      const shouldShow = preview.scrollHeight > preview.clientHeight + 1 || preview.dataset.hasHiddenCode === '1';
-      const nextHidden = !shouldShow;
+      let overflows = preview.dataset.hasHiddenCode === '1';
+      if (!overflows) {
+        const clampedH = preview.clientHeight || 0;
+        const clampedScrollH = preview.scrollHeight || 0;
+        if (clampedScrollH > clampedH + 1) {
+          overflows = true;
+        } else if (clampedH > 0 && preview.classList?.contains?.('is-clamped')) {
+          const clampedRectH = typeof preview.getBoundingClientRect === 'function'
+            ? (preview.getBoundingClientRect().height || clampedH)
+            : clampedH;
+          const baseH = Math.max(clampedH, clampedRectH);
+          let unclampedH = baseH;
+          preview.classList.remove('is-clamped');
+          try {
+            const unclampedRectH = typeof preview.getBoundingClientRect === 'function'
+              ? (preview.getBoundingClientRect().height || 0)
+              : 0;
+            unclampedH = Math.max(preview.scrollHeight || 0, preview.clientHeight || 0, unclampedRectH);
+          } finally {
+            preview.classList.add('is-clamped');
+          }
+          reflowed = true;
+          overflows = unclampedH > baseH + 1;
+        }
+      }
+      const nextHidden = !overflows;
       if (toggle.hidden !== nextHidden) {
         toggle.hidden = nextHidden;
         changed = true;
       }
     }
-    if (changed && !away) scrollToBottom();
+    if (changed && !away) {
+      scrollToBottom();
+    } else if (reflowed && scroller.scrollTop !== prevTop) {
+      scroller.scrollTop = prevTop;
+    }
   }
 
   function scheduleSyncExpandToggles() {
