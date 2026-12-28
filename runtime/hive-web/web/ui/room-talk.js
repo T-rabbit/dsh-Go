@@ -17,7 +17,67 @@ const aboutOf = (e) => e.about ?? null;
 const taskIdOf = (e) => (e.task && typeof e.task === 'object' ? e.task.id : e.task) ?? null;
 const textOf = (e) => e.text ?? e.title ?? '';
 
-const L = (ctx, key, params) => (typeof ctx.t === 'function' ? ctx.t(key, params ?? {}) : key);
+const L = (ctx, key, params) => (typeof ctx?.t === 'function' ? ctx.t(key, params ?? {}) : key);
+const TR = (ctx, zh, en) => (typeof ctx?.tr === 'function' ? ctx.tr(zh, en) : (ctx?.lang === 'en' ? en : zh));
+const pad2 = (n) => String(n).padStart(2, '0');
+
+function validDate(time) {
+  if (time == null || time === '') return null;
+  const num = Number(time);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const date = new Date(num);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+function localDayKey(time) {
+  const d = validDate(time);
+  if (!d) return null;
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+/** Absolute bubble timestamp: HH:mm today, MM-DD HH:mm this year, YYYY-MM-DD HH:mm across years. */
+export function formatBubbleTime(time, now = Date.now()) {
+  const d = validDate(time);
+  if (!d) return '';
+  const ref = validDate(now) ?? new Date();
+  const hhmm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  if (d.getFullYear() === ref.getFullYear() && d.getMonth() === ref.getMonth() && d.getDate() === ref.getDate()) {
+    return hhmm;
+  }
+  if (d.getFullYear() === ref.getFullYear()) {
+    return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hhmm}`;
+  }
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${hhmm}`;
+}
+
+/** Day separator label: Today / Yesterday / MM-DD / YYYY-MM-DD. */
+export function formatDayLabel(ctx, time, now = Date.now()) {
+  const d = validDate(time);
+  if (!d) return '';
+  const ref = validDate(now) ?? new Date();
+  const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+  if (sameDay(d, ref)) return TR(ctx, '今天', 'Today');
+  const yesterday = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate() - 1);
+  if (sameDay(d, yesterday)) return TR(ctx, '昨天', 'Yesterday');
+  if (d.getFullYear() === ref.getFullYear()) return `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+}
+
+function formatFullTime(time) {
+  const d = validDate(time);
+  if (!d) return '';
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
+
+function bubbleTimeNode(time, now) {
+  const label = formatBubbleTime(time, now);
+  if (!label) return null;
+  const d = validDate(time);
+  const node = el('time', 'rm-bubble-time', label);
+  node.setAttribute('datetime', d.toISOString());
+  node.title = formatFullTime(time);
+  return node;
+}
 
 /** "12 分钟前"-style words for a time, same steps as the phone. */
 export function agoText(ctx, time, now) {
@@ -76,7 +136,7 @@ export function roomEntries(room, events) {
     while (answerAt < answers.length && answers[answerAt].time <= until) {
       const answer = answers[answerAt++];
       goOn(answer.id, answer.time);
-      entries.push({ type: 'answered', id: `${answer.id} answer`, text: answer.text });
+      entries.push({ type: 'answered', id: `${answer.id} answer`, text: answer.text, time: answer.time });
     }
   };
 
@@ -141,8 +201,8 @@ function gapFor(entry, style) {
 }
 
 function timeOf(entry) {
-  if (entry.type === 'pause') return entry.time;
-  if (entry.type === 'said' || entry.type === 'asked') return entry.event.time;
+  if (entry.type === 'pause' || entry.type === 'answered') return entry.time ?? null;
+  if (entry.type === 'said' || entry.type === 'asked' || entry.type === 'finished' || entry.type === 'note') return entry.event?.time ?? null;
   return null;
 }
 
@@ -187,6 +247,9 @@ export function createRoomTalk(ctx, roomId, options = {}) {
   let away = false;
   let pinnedTop = null;
   const expanded = new Set();
+  let clampPairs = [];
+  let syncFrame = 0;
+  let lastScrollerWidth = 0;
 
   const onEnter = (cellId) => {
     if (options.onEnter) options.onEnter(cellId);
@@ -239,7 +302,6 @@ export function createRoomTalk(ctx, roomId, options = {}) {
       const host = (model.devices ?? []).find((d) => d.id === (seat.node ?? seat.host));
       if (host?.name) about.push(host.name);
     }
-    if (timed) about.push(agoText(ctx, event.time, model.now ?? Date.now()));
     if (about.length) wrapEl.append(el('span', 'rm-who-about', about.join(' · ')));
     return wrapEl;
   }
@@ -271,7 +333,7 @@ export function createRoomTalk(ctx, roomId, options = {}) {
     return record?.files ?? event.files ?? [];
   }
 
-  function bodyText(event, entryId, long) {
+  function bodyText(event, entryId) {
     const text = textOf(event).trim();
     const norm = text.replace(/\r\n?/g, '\n');
     const br = norm.indexOf('\n');
@@ -281,26 +343,38 @@ export function createRoomTalk(ctx, roomId, options = {}) {
     const lead = el('div', 'rm-lead');
     lead.append(markdown(head));
     box.append(lead);
+    let toggle = null;
     if (rest) {
-      if (!long || expanded.has(entryId)) box.append(el('div', 'rm-rest', markdown(rest)));
-      else box.append(el('p', 'rm-plain rm-rest', plainOf(rest)));
-    }
-    if (long) {
       const open = expanded.has(entryId);
-      const toggle = el('button', 'rm-expand-toggle');
+      const hasHiddenCode = /```/.test(rest);
+      let preview = null;
+      if (open) {
+        box.append(el('div', 'rm-rest', markdown(rest)));
+      } else {
+        const previewText = plainOf(rest);
+        preview = el('p', 'rm-plain rm-rest is-clamped', previewText || (hasHiddenCode ? TR(ctx, '[代码块]', '[Code block]') : ''));
+        preview.dataset.restPreview = entryId;
+        if (hasHiddenCode) preview.dataset.hasHiddenCode = '1';
+        box.append(preview);
+      }
+      toggle = el('button', 'rm-expand-toggle' + (open ? ' is-open' : ''));
       toggle.type = 'button';
+      toggle.dataset.expandFor = entryId;
+      toggle.hidden = !open && !hasHiddenCode;
       toggle.textContent = open ? L(ctx, 'roomLess') : L(ctx, 'roomWhole', { count: text.length });
       toggle.append(icon('chevron', 14));
       toggle.addEventListener('click', () => {
+        const prevTop = scroller.scrollTop;
         if (expanded.has(entryId)) expanded.delete(entryId); else expanded.add(entryId);
         render();
+        scroller.scrollTop = prevTop;
       });
-      box.append(toggle);
+      if (preview) clampPairs.push({ preview, toggle });
     }
-    return box;
+    return { box, toggle };
   }
 
-  function saidRow(entry, timed, first) {
+  function saidRow(entry, timed, first, now) {
     const event = entry.event;
     const mine = fromOf(event) === YOU;
     const bubbles = ctx.style === 'bubbles';
@@ -310,14 +384,25 @@ export function createRoomTalk(ctx, roomId, options = {}) {
 
     if (mine) {
       const holder = el('div', 'rm-mine-holder');
-      const target = !allOf(event) && toOf(event).length === 1 ? seatOfCell(room, toOf(event)[0]) : null;
+      const targets = !allOf(event)
+        ? toOf(event).map((id) => seatOfCell(room, id) ?? (room.seats ?? []).find((s) => s.id === id)).filter(Boolean)
+        : [];
       const block = el('div', 'rm-mine-block');
-      if (target) {
-        const badge = el('span', 'rm-to-badge rm-to-chip');
-        badge.append(avatarFor(target.agent || target.id, false, 16), el('span', 'rm-to-chip-name', '@' + (target.name || target.label || target.agent)));
-        block.append(badge);
+      if (targets.length) {
+        const chips = el('div', 'rm-to-chips');
+        for (const target of targets) {
+          const badge = el('span', 'rm-to-badge rm-to-chip');
+          badge.append(
+            avatarFor(target.agent || target.id, false, 16),
+            el('span', 'rm-to-chip-name', '@' + (target.name || target.label || target.agent || target.id)),
+          );
+          chips.append(badge);
+        }
+        block.append(chips);
       }
       block.append(markdown(textOf(event).trim()));
+      const timeNode = bubbleTimeNode(event.time, now);
+      if (timeNode) block.append(el('div', 'rm-bubble-foot', timeNode));
       holder.append(block);
       row.append(holder);
       const files = filesOf(event);
@@ -330,9 +415,15 @@ export function createRoomTalk(ctx, roomId, options = {}) {
 
     const content = el('div', 'rm-theirs-body');
     if (entry.quote) content.append(quoteLine(entry.quote));
-    const text = textOf(event).trim();
-    const long = text.length > 320 || plainOf(text).length > 80;
-    content.append(bodyText(event, entry.id, long));
+    const { box, toggle } = bodyText(event, entry.id);
+    content.append(box);
+    const timeNode = bubbleTimeNode(event.time, now);
+    if (toggle || timeNode) {
+      const foot = el('div', 'rm-bubble-foot');
+      if (toggle) foot.append(toggle);
+      if (timeNode) foot.append(timeNode);
+      content.append(foot);
+    }
     if (bubbles) { content.classList.add('rm-bubble'); }
     row.append(content);
     const files = filesOf(event);
@@ -340,27 +431,31 @@ export function createRoomTalk(ctx, roomId, options = {}) {
     return row;
   }
 
-  function askedRow(entry, timed) {
+  function askedRow(entry, timed, now) {
     const event = entry.event;
     const row = el('div', 'rm-entry rm-asked');
     row.dataset.id = entry.id;
     row.style.setProperty('margin-top', gapFor(entry, ctx.style) + 'px');
     if (!entry.goesOn) row.append(whoLine(entry, timed));
     row.append(el('div', 'rm-asked-text', headlineOf(textOf(event))));
+    const timeNode = bubbleTimeNode(event.time, now);
+    if (timeNode) row.append(el('div', 'rm-bubble-foot rm-asked-foot', timeNode));
     return row;
   }
 
-  function answeredRow(entry) {
+  function answeredRow(entry, now) {
     const row = el('div', 'rm-entry rm-answered');
     row.dataset.id = entry.id;
     row.style.setProperty('margin-top', APART + 'px');
     const block = el('div', 'rm-mine-block');
     block.append(markdown(String(entry.text ?? '').trim()));
+    const timeNode = bubbleTimeNode(entry.time, now);
+    if (timeNode) block.append(el('div', 'rm-bubble-foot', timeNode));
     row.append(block);
     return row;
   }
 
-  function finishedRow(entry, timed) {
+  function finishedRow(entry, timed, now) {
     const task = entry.task;
     const row = el('div', 'rm-entry rm-finished');
     row.dataset.id = entry.id;
@@ -380,7 +475,8 @@ export function createRoomTalk(ctx, roomId, options = {}) {
     if (result) body.append(el('div', 'rm-finish-result', result));
     if ((task.made ?? []).length) body.append(madeChips(task));
     row.append(check, body);
-    if (timed) row.append(el('span', 'rm-time', agoText(ctx, entry.event.time, model.now ?? Date.now())));
+    const timeNode = bubbleTimeNode(entry.event.time, now);
+    if (timeNode) row.append(timeNode);
     return row;
   }
 
@@ -417,23 +513,69 @@ export function createRoomTalk(ctx, roomId, options = {}) {
     return row;
   }
 
+  function syncExpandToggles() {
+    let changed = false;
+    for (const { preview, toggle } of clampPairs) {
+      const shouldShow = preview.scrollHeight > preview.clientHeight + 1 || preview.dataset.hasHiddenCode === '1';
+      const nextHidden = !shouldShow;
+      if (toggle.hidden !== nextHidden) {
+        toggle.hidden = nextHidden;
+        changed = true;
+      }
+    }
+    if (changed && !away) scrollToBottom();
+  }
+
+  function scheduleSyncExpandToggles() {
+    if (syncFrame) {
+      const caf = typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
+        ? window.cancelAnimationFrame.bind(window)
+        : clearTimeout;
+      caf(syncFrame);
+      syncFrame = 0;
+    }
+    if (!clampPairs.length) return;
+    const raf = typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function'
+      ? window.requestAnimationFrame.bind(window)
+      : (fn) => setTimeout(fn, 0);
+    syncFrame = raf(() => {
+      syncFrame = 0;
+      syncExpandToggles();
+    });
+  }
+
   function render() {
     if (!room) return;
     inner.textContent = '';
+    clampPairs = [];
+    const now = model.now ?? Date.now();
+    let lastDay = null;
     for (let i = 0; i < entries.length; i++) {
       const entry = entries[i];
       const timed = timedAt(i ? entries[i - 1] : null, entry);
-      let node;
+      const t = timeOf(entry);
+      const day = localDayKey(t);
+      if (day && lastDay && day !== lastDay) {
+        const sep = el('div', 'rm-entry rm-day-sep', el('span', '', formatDayLabel(ctx, t, now)));
+        sep.dataset.day = day;
+        inner.append(sep);
+      }
+      if (day) lastDay = day;
+      let node = null;
       if (entry.type === 'pause') {
-        node = el('div', 'rm-entry rm-pause', agoText(ctx, entry.time, model.now ?? Date.now()));
-        node.dataset.id = entry.id;
-      } else if (entry.type === 'said') node = saidRow(entry, timed, i === 0);
-      else if (entry.type === 'asked') node = askedRow(entry, timed);
-      else if (entry.type === 'answered') node = answeredRow(entry);
-      else if (entry.type === 'finished') node = finishedRow(entry, timed);
+        const label = formatBubbleTime(entry.time, now);
+        if (label) {
+          node = el('div', 'rm-entry rm-pause', label);
+          node.dataset.id = entry.id;
+        }
+      } else if (entry.type === 'said') node = saidRow(entry, timed, i === 0, now);
+      else if (entry.type === 'asked') node = askedRow(entry, timed, now);
+      else if (entry.type === 'answered') node = answeredRow(entry, now);
+      else if (entry.type === 'finished') node = finishedRow(entry, timed, now);
       else node = noteRow(entry);
-      inner.append(node);
+      if (node) inner.append(node);
     }
+    scheduleSyncExpandToggles();
   }
 
   function setFab() {
@@ -463,6 +605,16 @@ export function createRoomTalk(ctx, roomId, options = {}) {
   }
 
   scroller.addEventListener('scroll', onScroll, { passive: true });
+  const widthObserver = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(() => {
+      const width = scroller.clientWidth ?? 0;
+      if (width !== lastScrollerWidth) {
+        lastScrollerWidth = width;
+        syncExpandToggles();
+      }
+    })
+    : null;
+  widthObserver?.observe(scroller);
   fab.addEventListener('click', () => {
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: 'smooth' });
   });
@@ -494,7 +646,19 @@ export function createRoomTalk(ctx, roomId, options = {}) {
   return {
     el: wrap,
     update,
-    destroy() { scroller.removeEventListener('scroll', onScroll); inner.textContent = ''; },
+    syncExpandToggles,
+    destroy() {
+      if (syncFrame) {
+        const caf = typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function'
+          ? window.cancelAnimationFrame.bind(window)
+          : clearTimeout;
+        caf(syncFrame);
+        syncFrame = 0;
+      }
+      widthObserver?.disconnect();
+      scroller.removeEventListener('scroll', onScroll);
+      inner.textContent = '';
+    },
     scrollToBottom,
     atBottom(slack = 0) { return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 48 + slack; },
     wasAtBottom() { return !away; },

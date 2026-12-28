@@ -31,11 +31,30 @@ test('room header is one floating layer with a member-icon capsule; old secondar
   assert.match(css, /\.rm-header \{ position: relative; z-index: 3;.+\}/);
 });
 
-test('talk bubbles keep lead/rest typography, brand glyphs and the inline @ chip', () => {
+test('talk bubbles keep lead/rest typography, brand glyphs, multi-@ chips, 3-line clamp, and bubble timestamps', () => {
   const talk = src('ui/room-talk.js');
-  for (const needle of ['rm-lead', 'rm-rest', 'rm-to-chip', 'avatarFor(']) assert.ok(talk.includes(needle), needle);
-  assert.match(src('styles/room.css'), /\.rm-lead \.md[^{]*\{[^}]*font-size: 16px;[^}]*font-weight: 600;/);
-  assert.match(src('styles/room.css'), /\.rm-rest \.md[^{]*\{[^}]*font-size: 14px;/);
+  for (const needle of ['rm-lead', 'rm-rest', 'rm-to-chips', 'rm-to-chip', 'rm-bubble-foot', 'rm-bubble-time', 'rm-day-sep', 'avatarFor(']) {
+    assert.ok(talk.includes(needle), needle);
+  }
+  const css = src('styles/room.css');
+  assert.match(css, /\.rm-lead \.md[^{]*\{[^}]*font-size: 14px;[^}]*font-weight: 600;/);
+  assert.match(css, /\.rm-mine-block, \.rm-theirs-body \{[^}]*font-size: 13px;/);
+  assert.match(css, /\.rm-mine-block \.md, \.rm-theirs-body \.md \{[^}]*font-size: 13px;[^}]*line-height: 1\.5;/);
+  assert.match(css, /\.rm-asked \.rm-asked-text \{[^}]*font-size: 13px;[^}]*line-height: 1\.5;/);
+  assert.match(css, /\.rm-rest \.md[^{]*\{[^}]*font-size: 12px;[^}]*line-height: 1\.5;/);
+  assert.match(css, /\.md-code \{[^}]*font-size: 12px;/);
+  assert.match(roomStyle('.rm-rest.is-clamped'), /-webkit-line-clamp: 3;.*line-clamp: 3;.*overflow: hidden;/);
+  assert.match(roomStyle('.rm-expand-toggle.is-open svg'), /rotate\(180deg\)/);
+  assert.match(roomStyle('.rm-bubble-foot'), /display: flex;.*justify-content: flex-end;.*min-width: 0;/);
+  assert.match(roomStyle('.rm-bubble-time'), /flex: 0 0 auto;.*white-space: nowrap;.*font-size: 11px;/);
+  assert.match(roomStyle('.rm-to-chips'), /display: flex;.*flex-wrap: wrap;/);
+  assert.match(roomStyle('.rm-composer-host'), /position: relative;/);
+  assert.match(roomStyle('.rm-mention-pop'), /position: absolute;.*bottom: calc\(100% \+ 4px\);.*max-height: min\(220px, calc\(var\(--app-h, 100dvh\) \* 0\.35\)\);.*overflow-y: auto;.*overscroll-behavior: contain;/);
+  // Touch 16px input red line remains intact across all stylesheets.
+  assert.match(css, /@media \(pointer: coarse\) \{ \.rm-composer-input \{ font-size: 16px; \} \}/);
+  assert.match(css, /@media \(pointer: coarse\) \{ \.rm-page input\.rm-input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\) \{ font-size: 16px; \} \}/);
+  assert.match(src('styles/hive.css'), /@media \(pointer: coarse\) \{ \.hv-panel \.hv-panel__composer input\.hv-panel__input:not\(\[type="checkbox"\]\):not\(\[type="radio"\]\) \{ font-size: 16px; \} \}/);
+  assert.match(src('styles/sheets.css'), /@media \(pointer: coarse\)[\s\S]*font-size: 16px;/);
 });
 
 test('timeline is a quiet equal-dot row (not a histogram) and composer builds its input capsule', () => {

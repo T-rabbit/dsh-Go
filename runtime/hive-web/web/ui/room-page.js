@@ -15,6 +15,87 @@ function seatName(seat) {
   return seat?.name || seat?.label || seat?.agent || seat?.id || '';
 }
 
+export const MENTION_TRIGGER_RE = /(?:^|[\s([{\u3000（【])@([^\s@]{0,24})$/;
+
+const escapeRegex = (value) => String(value ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export function tailAliasOf(seat) {
+  const name = seatName(seat).trim();
+  if (!name) return '';
+  const parts = name.split(/[-_·•/—–\s]+/).filter(Boolean);
+  if (parts.length < 2) return '';
+  const tail = parts[parts.length - 1];
+  return tail && tail !== name ? tail : '';
+}
+
+export function findMentionTrigger(value, caret) {
+  const text = String(value ?? '');
+  const end = Number.isInteger(caret) ? Math.max(0, Math.min(caret, text.length)) : text.length;
+  const before = text.slice(0, end);
+  const match = MENTION_TRIGGER_RE.exec(before);
+  if (!match) return null;
+  const query = match[1] ?? '';
+  return { query, start: end - query.length - 1, end };
+}
+
+export function filterMentionSeats(seats, query) {
+  const list = Array.isArray(seats) ? seats : [];
+  const q = String(query ?? '').trim().toLowerCase();
+  if (!q) return [...list];
+  const scored = [];
+  for (let i = 0; i < list.length; i++) {
+    const seat = list[i];
+    const name = seatName(seat).toLowerCase();
+    const tail = tailAliasOf(seat).toLowerCase();
+    const id = String(seat?.id ?? '').toLowerCase();
+    const agent = String(seat?.agent ?? '').toLowerCase();
+    const label = String(seat?.label ?? '').toLowerCase();
+    const fields = [tail, name, id, label, agent].filter(Boolean);
+    let rank = -1;
+    for (const field of fields) {
+      if (field === q) { rank = 0; break; }
+      if (field.startsWith(q)) rank = rank === -1 ? 1 : Math.min(rank, 1);
+      else if (field.includes(q)) rank = rank === -1 ? 2 : Math.min(rank, 2);
+    }
+    if (rank >= 0) scored.push({ seat, rank, index: i });
+  }
+  scored.sort((a, b) => a.rank - b.rank || a.index - b.index);
+  return scored.map((item) => item.seat);
+}
+
+export function mentionedSeatIds(text, seats, excludeRange = null) {
+  let source = String(text ?? '');
+  if (excludeRange && Number.isInteger(excludeRange.start) && Number.isInteger(excludeRange.end)) {
+    source = source.slice(0, excludeRange.start) + ' ' + source.slice(excludeRange.end);
+  }
+  const picked = new Set();
+  const list = Array.isArray(seats) ? seats : [];
+  if (!source.includes('@') || !list.length) return picked;
+  const tailCounts = new Map();
+  for (const seat of list) {
+    const tail = tailAliasOf(seat).toLowerCase();
+    if (tail) tailCounts.set(tail, (tailCounts.get(tail) ?? 0) + 1);
+  }
+  const lowered = source.toLowerCase();
+  for (const seat of list) {
+    const tokens = new Set();
+    const name = seatName(seat).trim().toLowerCase();
+    if (name) tokens.add(name);
+    const id = String(seat?.id ?? '').trim().toLowerCase();
+    if (id) tokens.add(id);
+    const tail = tailAliasOf(seat).toLowerCase();
+    if (tail && tailCounts.get(tail) === 1) tokens.add(tail);
+    for (const token of tokens) {
+      const re = new RegExp(`(?:^|[\\s([{\\u3000（【])@${escapeRegex(token)}(?=$|[\\s,，.。!！?？:：;；)）\\]】])`, 'i');
+      if (re.test(lowered)) {
+        picked.add(seat.id);
+        break;
+      }
+    }
+  }
+  return picked;
+}
+
 function seatOfCell(room, cellId) {
   for (const seat of room.seats ?? []) if (room.cells?.[seat.id] === cellId) return seat;
   return null;
@@ -30,7 +111,6 @@ function fileLimit(model, room) {
 export function mountRoom(root, ctx, roomId) {
   let model = null;
   let room = null;
-  let to = null;
   let files = [];
   let sending = false;
   let headerSig = '';
@@ -82,9 +162,9 @@ export function mountRoom(root, ctx, roomId) {
   function pickRecipient() {
     if (typeof ctx.openSide === 'function') {
       ctx.openSide(roomId, (seatId) => {
-        to = seatId || null;
-        renderComposer();
-        input.focus();
+        const seat = (room?.seats ?? []).find((s) => s.id === seatId);
+        if (seat) insertMention(seat);
+        else input.focus();
       });
     }
   }
@@ -145,7 +225,9 @@ export function mountRoom(root, ctx, roomId) {
     members.addEventListener('click', () => typeof ctx.openSide === 'function' ? ctx.openSide(roomId) : pickRecipient());
     header.append(members);
     unbindDial = bindDial(members, ctx, () => seats, (seatId) => {
-      to = seatId || null; renderComposer(); input.focus();
+      const seat = seats.find((s) => s.id === seatId);
+      if (seat) insertMention(seat);
+      else input.focus();
     });
   }
 
@@ -162,6 +244,9 @@ export function mountRoom(root, ctx, roomId) {
   // ---- composer ----
 
   const composer = el('div', 'rm-composer');
+  const mentionPop = el('div', 'rm-mention-pop');
+  mentionPop.hidden = true;
+  mentionPop.setAttribute('role', 'listbox');
   const fileTray = el('div', 'rm-composer-files');
   const crow = el('div', 'rm-composer-row');
   const attach = el('button', 'icon-btn rm-attach');
@@ -173,26 +258,159 @@ export function mountRoom(root, ctx, roomId) {
   filePick.multiple = true;
   filePick.hidden = true;
 
+  let mentionTrigger = null;
+  let mentionMatches = [];
+  let mentionIndex = 0;
+
+  function closeMention() {
+    mentionTrigger = null;
+    mentionMatches = [];
+    mentionIndex = 0;
+    mentionPop.hidden = true;
+    mentionPop.textContent = '';
+    atBtn.className = 'rm-at';
+  }
+
+  function insertMention(seat, trigger = null) {
+    const name = seatName(seat);
+    if (!name) return;
+    if (trigger) {
+      const before = input.value.slice(0, trigger.start);
+      const after = input.value.slice(trigger.end);
+      const inserted = '@' + name + ' ';
+      input.value = before + inserted + after;
+      const pos = before.length + inserted.length;
+      closeMention();
+      input.focus();
+      input.setSelectionRange?.(pos, pos);
+      autoGrow();
+      updateSendState();
+      return;
+    }
+    const picked = mentionedSeatIds(input.value, room?.seats ?? []);
+    if (!picked.has(seat.id)) {
+      const start = Number.isInteger(input.selectionStart) ? input.selectionStart : input.value.length;
+      const end = Number.isInteger(input.selectionEnd) ? input.selectionEnd : start;
+      const before = input.value.slice(0, start);
+      const after = input.value.slice(end);
+      const prefix = before.length > 0 && !/[\s\u3000]$/.test(before) ? ' ' : '';
+      const inserted = prefix + '@' + name + ' ';
+      input.value = before + inserted + after;
+      const pos = before.length + inserted.length;
+      input.setSelectionRange?.(pos, pos);
+    }
+    closeMention();
+    input.focus();
+    autoGrow();
+    updateSendState();
+  }
+
+  function renderMentionPop() {
+    if (!mentionTrigger || !mentionMatches.length) {
+      closeMention();
+      return;
+    }
+    if (mentionIndex >= mentionMatches.length) mentionIndex = 0;
+    if (mentionIndex < 0) mentionIndex = mentionMatches.length - 1;
+    const picked = mentionedSeatIds(input.value, room?.seats ?? [], mentionTrigger);
+    mentionPop.textContent = '';
+    mentionMatches.forEach((seat, idx) => {
+      const active = idx === mentionIndex;
+      const item = el('button', 'rm-mention-item' + (active ? ' is-active' : ''));
+      item.type = 'button';
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', active ? 'true' : 'false');
+      item.dataset.seatId = seat.id;
+      const name = seatName(seat);
+      item.append(avatarFor(seat.agent || seat.id, false, 20));
+      item.append(el('span', 'rm-mention-name', name));
+      const meta = seat.agent && seat.agent !== name ? seat.agent : (seat.id && seat.id !== name ? seat.id : '');
+      if (meta) item.append(el('span', 'rm-mention-meta', meta));
+      if (picked.has(seat.id)) item.append(el('span', 'rm-mention-picked', '✓'));
+      item.addEventListener('mousedown', (e) => e.preventDefault());
+      item.addEventListener('click', () => insertMention(seat, mentionTrigger));
+      mentionPop.append(item);
+    });
+    mentionPop.hidden = false;
+    atBtn.className = 'rm-at is-open';
+    mentionPop.children[mentionIndex]?.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  function updateMentionFromInput() {
+    const seats = room?.seats ?? [];
+    if (!seats.length) { closeMention(); return; }
+    const caret = Number.isInteger(input.selectionStart) ? input.selectionStart : input.value.length;
+    const trigger = findMentionTrigger(input.value, caret);
+    if (!trigger) { closeMention(); return; }
+    const matches = filterMentionSeats(seats, trigger.query);
+    if (!matches.length) { closeMention(); return; }
+    const prevId = mentionMatches[mentionIndex]?.id;
+    const keepIdx = prevId ? matches.findIndex((s) => s.id === prevId) : -1;
+    mentionTrigger = trigger;
+    mentionMatches = matches;
+    mentionIndex = keepIdx >= 0 ? keepIdx : 0;
+    renderMentionPop();
+  }
+
+  function moveMention(delta) {
+    if (!mentionMatches.length) return;
+    mentionIndex = (mentionIndex + delta + mentionMatches.length) % mentionMatches.length;
+    renderMentionPop();
+  }
+
   function buildComposer() {
     attach.type = 'button';
     attach.append(icon('plus', 18));
     attach.setAttribute('aria-label', L(ctx, 'hiveFilesAdd'));
     attach.addEventListener('click', () => filePick.click());
 
+    mentionPop.addEventListener('mousedown', (e) => e.preventDefault());
+
     atBtn.type = 'button';
     atBtn.textContent = '@';
     atBtn.setAttribute('aria-label', TR(ctx, '选择对谁说', 'Choose who to tell'));
+    atBtn.addEventListener('mousedown', (e) => e.preventDefault());
     atBtn.addEventListener('click', () => {
-      if (to) { to = null; renderComposer(); input.focus(); return; }
-      pickRecipient();
+      if (!mentionPop.hidden && mentionTrigger && mentionTrigger.query === '') {
+        closeMention();
+        input.focus();
+        return;
+      }
+      const start = Number.isInteger(input.selectionStart) ? input.selectionStart : input.value.length;
+      const end = Number.isInteger(input.selectionEnd) ? input.selectionEnd : start;
+      const before = input.value.slice(0, start);
+      const after = input.value.slice(end);
+      const prefix = before.length > 0 && !/[\s([{\u3000（【]$/.test(before) ? ' ' : '';
+      const inserted = prefix + '@';
+      input.value = before + inserted + after;
+      const pos = before.length + inserted.length;
+      input.focus();
+      input.setSelectionRange?.(pos, pos);
+      autoGrow();
+      updateSendState();
+      updateMentionFromInput();
     });
 
     input.rows = 1;
-    input.addEventListener('input', () => {
+    input.addEventListener('input', (e) => {
       autoGrow();
       updateSendState();
+      if (!e?.isComposing) updateMentionFromInput();
     });
+    input.addEventListener('click', () => updateMentionFromInput());
+    input.addEventListener('keyup', (e) => {
+      if (e?.isComposing) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter' || e.key === 'Tab' || e.key === 'Escape') return;
+      updateMentionFromInput();
+    });
+    input.addEventListener('compositionend', () => updateMentionFromInput());
     input.addEventListener('keydown', (e) => {
+      if (!mentionPop.hidden && mentionMatches.length > 0 && !e.isComposing) {
+        if (e.key === 'ArrowDown') { e.preventDefault(); moveMention(1); return; }
+        if (e.key === 'ArrowUp') { e.preventDefault(); moveMention(-1); return; }
+        if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); insertMention(mentionMatches[mentionIndex], mentionTrigger); return; }
+        if (e.key === 'Escape') { e.preventDefault(); closeMention(); return; }
+      }
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         sendNow();
@@ -219,6 +437,7 @@ export function mountRoom(root, ctx, roomId) {
 
   composerHost.append(composer);
   buildComposer();
+  composerHost.append(mentionPop);
 
   // A short drag or a tap to stop momentum can synthesize a mouse press that
   // blurs the editor. Leave native scrolling, long-press selection and controls alone.
@@ -231,6 +450,10 @@ export function mountRoom(root, ctx, roomId) {
     event.preventDefault();
   }
   page.addEventListener('mousedown', keepEditorFocus);
+  function closeMentionOnOutsideClick(event) {
+    if (!mentionPop.hidden && !composerHost.contains(event.target)) closeMention();
+  }
+  page.addEventListener('click', closeMentionOnOutsideClick);
 
   // The soft keyboard shrinks the visual viewport (often one frame later via viewport.js rAF):
   // pin the last line after layout settles using ResizeObserver + rAF so long talks stay at bottom.
@@ -277,11 +500,9 @@ export function mountRoom(root, ctx, roomId) {
 
   function renderComposer() {
     if (!room) return;
-    const seat = to ? (room.seats ?? []).find((s) => s.id === to) : null;
-    input.placeholder = L(ctx, 'hiveSayTo', { name: seat ? seatName(seat) : L(ctx, 'hiveEverybody') });
-    atBtn.textContent = seat ? '@' + seatName(seat) + ' ×' : '@';
-    atBtn.classList.toggle('has-seat', !!seat);
-    atBtn.hidden = !seat;
+    input.placeholder = L(ctx, 'hiveSayTo', { name: L(ctx, 'hiveEverybody') });
+    atBtn.textContent = '@';
+    atBtn.hidden = false;
 
     fileTray.textContent = '';
     fileTray.hidden = files.length === 0;
@@ -308,8 +529,8 @@ export function mountRoom(root, ctx, roomId) {
     if (!text && files.length === 0) return;
     const sentFiles = new Set(files);
     const payload = { room: roomId, text: text || L(ctx, 'hiveFilesOnly') };
-    if (to) payload.to = to;
     if (files.length) payload.files = files.map((f) => ({ name: f.name, mediaType: f.mediaType, data: f.data }));
+    closeMention();
     sending = true;
     if (document.activeElement === sendBtn) input.focus();
     updateSendState();
@@ -429,6 +650,7 @@ export function mountRoom(root, ctx, roomId) {
     room = (model.rooms ?? []).find((r) => r.id === roomId) ?? null;
     if (!room) {
       unbindDial?.(); unbindDial = null;
+      closeMention();
       headerSig = '';
       dock.update(model);
       body.hidden = true;
@@ -439,9 +661,9 @@ export function mountRoom(root, ctx, roomId) {
     }
     body.hidden = false;
     missing.hidden = true;
-    if (to && !(room.seats ?? []).some((s) => s.id === to)) to = null;
     renderHeader();
     renderComposer();
+    if (!mentionPop.hidden) updateMentionFromInput();
     talk.update(model);
     dock.update(model);
     board.update(model);
@@ -456,7 +678,9 @@ export function mountRoom(root, ctx, roomId) {
     update(nextModel) { apply(nextModel); },
     destroy() {
       unbindDial?.();
+      closeMention();
       page.removeEventListener('mousedown', keepEditorFocus);
+      page.removeEventListener('click', closeMentionOnOutsideClick);
       cards.removeEventListener('focusin', showAnswer);
       talkResizeObserver?.disconnect();
       window.visualViewport?.removeEventListener('resize', pinTalkOnKeyboard);

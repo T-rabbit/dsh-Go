@@ -155,14 +155,15 @@ export function headlineOf(text) {
   return line.replace(/^(?:#{1,6}|[-*>]|\d+[.)])\s+/, '').replace(/\*\*|__|`/g, '');
 }
 
-/** `text` reduced to its words for a folded preview: code blocks dropped, lines joined. */
+/** `text` reduced to its plain lines for a folded preview: code blocks dropped, line breaks kept. */
 export function plainOf(text) {
   return String(text ?? '')
     .replace(/```[\s\S]*?(?:```|$)/g, '')
+    .replace(/\r\n?/g, '\n')
     .split('\n')
-    .map((line) => headlineOf(line))
+    .map((line) => headlineOf(line).replace(/\[([^\]\n]+)\]\([^)\s]+\)/g, '$1'))
     .filter((line) => line.length > 0)
-    .join('  ');
+    .join('\n');
 }
 
 export default markdown;
