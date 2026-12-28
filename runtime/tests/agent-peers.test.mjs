@@ -230,7 +230,8 @@ test('send resumes an evicted <agent>/<sessionId> address and read awaits async 
     sessions: () => [...live.keys()].map(key => ({ key, label: live.get(key).agent, title: null, cwd: '/work', busy: false })),
     read: async key => (live.has(key) ? [] : closed.get(key)),
   }]);
-  live.set('acp:dsh/s1', { agent: 'acp:dsh', busy: false });
+  live.set('acp:dsh/s1', { agent: 'acp:dsh', busy: true });
+  peers.started('acp:dsh/s1');
   assert.equal(await peers.call('acp:dsh/s1', 'read', { from: 'acp:agy/u-1' }), '#m1 said: saved history');
   assert.match(await peers.call('acp:dsh/s1', 'send', { to: 'acp:agy/u-1', message: 'follow up' }), /a1 is with .*acp:agy\/u-1/);
   await settle();
@@ -394,4 +395,168 @@ test('parallel sub-asks batch replies into one wake, and wake immediately on sib
   for (let n = 0; n < 40 && ([...s2.sessions.values()].some(each => each.busy) || s2.peers.expects(a2)); n++) await tick();
   assert.equal(aHeard2.length, 2);
   assert.match(aHeard2[1], /late-C/);
+});
+
+test('idle external calls (peers/read/work and throwing read) leave no ghost turn and allow inbound delivery', async () => {
+  const s = stage(['a', 'b'], async ({ text }) => `heard: ${text}`);
+  let workCalls = 0;
+  s.peers.rooms = {
+    work: async (key, args) => { workCalls += 1; return `work ok ${key} ${JSON.stringify(args)}`; },
+    news: () => '',
+    mine: () => [],
+    asleep: () => [],
+    waiting: () => '',
+    member: () => undefined,
+    heard() {},
+    ended() {},
+    rested() {},
+    look() {},
+    read: async () => 'room log',
+  };
+  const a = s.open('a'), b = s.open('b');
+  assert.match(await s.peers.call(a, 'peers'), /You are a\/1/);
+  assert.equal(s.peers.free(a), true, 'peers leaves no ghost turn');
+
+  assert.equal(await s.peers.call(a, 'read', { from: b }), 'Nothing before that.');
+  assert.equal(s.peers.free(a), true, 'read leaves no ghost turn');
+
+  assert.match(await s.peers.call(a, 'work', {}), /work ok a\/1/);
+  assert.equal(workCalls, 1);
+  assert.equal(s.peers.free(a), true, 'work leaves no ghost turn');
+
+  await assert.rejects(s.peers.call(a, 'read', { from: 'missing/999' }), /no conversation/);
+  assert.equal(s.peers.free(a), true, 'throwing read leaves no ghost turn');
+
+  // Subsequent inbound ask to `a` must deliver immediately instead of being stuck behind a ghost turn.
+  s.peers.started(b);
+  await s.peers.call(b, 'send', { to: a, message: 'ping after external calls' });
+  const reply = await s.peers.call(b, 'wait');
+  s.peers.ended(b);
+  assert.match(reply, /heard: .*ping after external calls/s);
+  assert.equal(s.sessions.get(a).turns, 1);
+});
+
+test('idle external send (ok / throw / expect_reply:false) releases synthetic turn and flushes queued inbox once', async () => {
+  let openGate;
+  const delivered = [];
+  const sessions = new Map([
+    ['a/1', { agent: 'a', busy: false, turns: 0 }],
+    ['b/1', { agent: 'b', busy: false, turns: 0 }],
+  ]);
+  let peers;
+  peers = new Peers([{
+    owns: () => true,
+    agents: async () => [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }, { id: 'c', label: 'C' }],
+    open: async agent => {
+      if (agent === 'c') {
+        await openGate.promise;
+        sessions.set('c/1', { agent: 'c', busy: false, turns: 0 });
+        return 'c/1';
+      }
+      throw new Error(`unexpected open ${agent}`);
+    },
+    deliver: async (key, id, text) => {
+      delivered.push([key, text]);
+      const sess = sessions.get(key);
+      sess.busy = true;
+      sess.turns += 1;
+      peers.started(key);
+      peers.took(key, id);
+      peers.said(key, `ok-${key}`);
+      sess.busy = false;
+      peers.ended(key, 'completed');
+      return { accepted: true };
+    },
+    stop: async () => {},
+    idle: key => sessions.has(key) && !sessions.get(key).busy,
+    describe: key => (sessions.has(key) ? { key, label: sessions.get(key).agent.toUpperCase(), cwd: '/work', busy: sessions.get(key).busy } : undefined),
+    sessions: () => [...sessions].map(([key, v]) => ({ key, label: v.agent.toUpperCase(), title: null, cwd: '/work', busy: v.busy })),
+    read: () => [],
+  }]);
+
+  // 1) Throwing external send releases turn.
+  await assert.rejects(peers.call('a/1', 'send', { to: 'nobody', message: 'hi' }), /there is no nobody/);
+  assert.equal(peers.free('a/1'), true);
+
+  // 2) expect_reply: false external send releases turn.
+  assert.match(await peers.call('a/1', 'send', { to: 'b/1', message: 'fyi', expect_reply: false }), /Left for B/);
+  assert.equal(peers.free('a/1'), true);
+
+  // 3) While an external send is awaiting open('c'), an inbound wake arrives in a/1's inbox.
+  //    It must stay buffered during the synthetic turn, then flush once immediately after send returns.
+  openGate = Promise.withResolvers();
+  const sending = peers.call('a/1', 'send', { to: 'c', message: 'hello c', expect_reply: false });
+  await tick();
+  peers.wake('a/1', { ctx: { spent: 0 }, text: 'buffered wake for a/1' });
+  await tick();
+  assert.equal(delivered.filter(([k]) => k === 'a/1').length, 0, 'buffered while synthetic turn active');
+  openGate.resolve();
+  assert.match(await sending, /Left for C/);
+  await settle();
+  const aDeliveries = delivered.filter(([k]) => k === 'a/1');
+  assert.equal(aDeliveries.length, 1, 'queued wake delivered exactly once after synthetic turn ends');
+  assert.match(aDeliveries[0][1], /buffered wake for a\/1/);
+  assert.equal(peers.free('a/1'), true);
+
+  // 4) External send with expect_reply: true also releases turn and receives the async reply cleanly.
+  assert.match(await peers.call('a/1', 'send', { to: 'b/1', message: 'ask b externally' }), /^a1 is with/);
+  await settle();
+  const aAfterReply = delivered.filter(([k]) => k === 'a/1');
+  assert.equal(aAfterReply.length, 2, 'reply delivered once to idle a/1');
+  assert.match(aAfterReply[1][1], /answered a1:\n\nok-b\/1/);
+  assert.equal(peers.free('a/1'), true);
+});
+
+test('real-turn race (!driver.idle or pending delivery/next) preserves party.turn until ended()', async () => {
+  // Case 1: !driver.idle(key) when MCP call arrives before started(key)
+  const s1 = stage(['a', 'b'], async () => 'reply-from-b');
+  const a1 = s1.open('a'), b1 = s1.open('b');
+  s1.sessions.get(a1).busy = true; // driver.idle(a1) === false, started(a1) not yet called
+  await s1.peers.call(a1, 'peers');
+  assert.equal(s1.peers.free(a1), false);
+  await s1.peers.call(a1, 'send', { to: b1, message: 'race ask' });
+  const ans1 = await s1.peers.call(a1, 'wait');
+  assert.match(ans1, /reply-from-b/);
+  s1.sessions.get(a1).busy = false;
+  // Turn must still be held until ended(a1) is called.
+  assert.equal(s1.peers.free(a1), false);
+  s1.peers.ended(a1);
+  assert.equal(s1.peers.free(a1), true);
+
+  // Case 2: party.delivery is in flight while driver.idle(key) is still true
+  let finishDeliver, deliverId;
+  const sessions = new Map([
+    ['a/1', { agent: 'a', busy: false }],
+    ['b/1', { agent: 'b', busy: false }],
+  ]);
+  let peers;
+  peers = new Peers([{
+    owns: () => true,
+    agents: async () => [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }],
+    open: async agent => `${agent}/1`,
+    deliver: async (key, id) => {
+      if (key === 'a/1') {
+        deliverId = id;
+        await new Promise(resolve => { finishDeliver = resolve; });
+        return { accepted: true };
+      }
+      peers.started(key); peers.took(key, id); peers.said(key, 'b-ok'); peers.ended(key, 'completed');
+      return { accepted: true };
+    },
+    stop: async () => {},
+    idle: key => !sessions.get(key).busy,
+    describe: key => ({ key, label: key, cwd: '/work', busy: sessions.get(key).busy }),
+    sessions: () => [],
+    read: () => [],
+  }]);
+  peers.wake('a/1', { ctx: { spent: 0 }, text: 'incoming' });
+  await tick(); // #deliver started, party.delivery is set, idle('a/1') is still true
+  await peers.call('a/1', 'send', { to: 'b/1', message: 'mid-delivery ask' });
+  assert.match(await peers.call('a/1', 'wait'), /b-ok/);
+  assert.equal(peers.free('a/1'), false, 'turn preserved until ended()');
+  peers.took('a/1', deliverId);
+  finishDeliver();
+  await tick();
+  peers.ended('a/1');
+  assert.equal(peers.free('a/1'), true);
 });

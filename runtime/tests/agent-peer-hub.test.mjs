@@ -497,3 +497,78 @@ test('waitForSlot releases #opening so live reattach is never blocked and concur
   assert.match(bError?.message ?? '', /at most 2 agent sessions/);
   assert.match(aReply, /reply from c/);
 });
+
+test('hub.start(resume) after restart rebinds seat.key automatically (including cold-start race before rooms.ready)', async t => {
+  let next = 0;
+  const makeModule = () => ({
+    claudeBackend: {
+      id: 'claude', descriptor: { label: 'Claude Code' },
+      detect: async () => ({ installed: true, auth: 'ok', version: '1.0.0' }),
+      async open(target) {
+        const sessionId = target.kind === 'resume' ? target.sessionId : `s${++next}`;
+        const listeners = new Set();
+        return {
+          ref: { backendId: 'claude', sessionId }, cwd: target.cwd, status: 'idle',
+          capabilities: { native: {} },
+          history: async () => [],
+          subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+          submit: async input => {
+            const emit = batch => { for (const fn of listeners) fn(batch); };
+            emit([
+              { type: 'turn.start', turn: 1 },
+              { type: 'user.message', id: input.clientMessageId, text: input.text },
+              { type: 'assistant.message', anchor: 'a-1', blocks: [{ type: 'text', text: 'PASS' }] },
+              { type: 'turn.end', turn: 1, reason: { kind: 'completed' } },
+            ]);
+            return { accepted: true };
+          },
+          cancel: async () => ({ outcome: 'confirmed' }),
+          dispose: async () => {},
+        };
+      },
+    },
+    codexBackend: {
+      id: 'codex', descriptor: { label: 'Codex' },
+      detect: async () => ({ installed: false, auth: 'unknown', version: null }),
+      open: async () => { throw new Error('unused'); },
+    },
+    ACP_PRESETS: [],
+    createAcpBackend: spec => ({ id: `acp:${spec.key}`, descriptor: { label: spec.label }, detect: async () => ({ installed: false, auth: 'unknown', version: null }) }),
+    useClaudeSdkModule() {},
+    closeAllCodexHubs() {},
+  });
+
+  const makeHub = hubs(t);
+  const first = makeHub({ module: makeModule() }, { peers: [] });
+  await first.rooms.ready;
+  const roomId = await first.rooms.open({ agents: ['claude'], cwd: '/work', text: 'bind seat' });
+  // Wait for the opening turn to bind the seat handle and persist rooms.jsonl.
+  let boundKey;
+  for (let i = 0; i < 50; i++) {
+    boundKey = first.liveSessions().find(s => s.key.startsWith('claude/'))?.key;
+    if (boundKey && first.rooms.mine(boundKey).some(line => line.includes(`room/${roomId}`))) break;
+    await new Promise(r => setTimeout(r, 20));
+  }
+  assert.ok(boundKey?.startsWith('claude/'), `expected bound session key, got ${boundKey}`);
+  const sessionId = boundKey.slice('claude/'.length);
+  await first.dispose();
+
+  // Cold-start restart: invoke hub.start(resume) immediately BEFORE awaiting second.rooms.ready!
+  const second = makeHub({ module: makeModule() }, { peers: [] });
+  const resumedKey = await second.start({ backendId: 'claude', target: { kind: 'resume', sessionId, cwd: '/work' } });
+  assert.equal(resumedKey, boundKey);
+  await second.rooms.ready;
+  // Allow the post-load resumed() microtask to complete.
+  await new Promise(r => setImmediate(r));
+
+  // Seat must be rebound so rooms.work and rooms.read succeed without "you are not in room".
+  const board = await second.peers.call(resumedKey, 'work', { room: `room/${roomId}` });
+  assert.match(board, new RegExp(`room/${roomId}`));
+  const transcript = await second.peers.call(resumedKey, 'read', { from: `room/${roomId}` });
+  assert.match(transcript, /bind seat/);
+
+  // Early-return branch when session is already live also safely invokes resumed(key) without error.
+  const againKey = await second.start({ backendId: 'claude', target: { kind: 'resume', sessionId, cwd: '/work' } });
+  assert.equal(againKey, boundKey);
+  assert.match(await second.peers.call(againKey, 'work', { room: `room/${roomId}` }), new RegExp(`room/${roomId}`));
+});

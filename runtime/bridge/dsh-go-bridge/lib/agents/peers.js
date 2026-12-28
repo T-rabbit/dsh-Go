@@ -313,6 +313,41 @@ export class Peers {
   async call(key, tool, args = {}, signal) {
     signal?.throwIfAborted();
     const party = this.#party(key);
+    const driver = this.#driver(key);
+    const external = !party.turn && !party.next && !party.delivery && (!driver || driver.idle(key));
+    if (external) {
+      switch (tool) {
+        case 'peers': return this.#list(key);
+        case 'read': return this.#read(key, args, signal);
+        case 'work': if (this.rooms) return this.rooms.work(key, args); throw new PeerError(`unknown tool ${tool}`);
+        case 'send':
+        case 'wait': {
+          const synthetic = { ctx: undefined, wakes: [], text: '', held: [], heard: Date.now(), synthetic: true };
+          party.turn = synthetic;
+          try {
+            return tool === 'send' ? await this.#send(party, args, signal) : await this.#wait(party, args, signal);
+          } finally {
+            if (party.turn === synthetic) {
+              party.turn = undefined;
+              this.#release(party, undefined);
+              const pendingFor = ctx => ctx !== undefined && (
+                [...this.#asks.values()].some(ask => open(ask) && ask.from === key && ask.ctx === ctx)
+                || party.inbox.some(({ kind, ask }) => kind === 'reply' && ask.ctx === ctx)
+              );
+              for (const ask of synthetic.held) {
+                if (open(ask) && !pendingFor(ask)) this.#settle(ask, 'unanswered');
+              }
+              if (party.inbox.some(item => item.kind !== 'note')) {
+                queueMicrotask(() => {
+                  if (this.#parties.get(key) === party) this.#deliver(party);
+                });
+              }
+            }
+          }
+        }
+        default: throw new PeerError(`unknown tool ${tool}`);
+      }
+    }
     party.turn ??= { ctx: party.next?.ctx, wakes: party.next?.wakes ?? [], text: '', held: [], heard: Date.now() };
     switch (tool) {
       case 'peers': return this.#list(key);

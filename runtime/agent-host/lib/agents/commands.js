@@ -183,8 +183,22 @@ export function createAgentCommands(hub, {
     async 'room-say'(message) {
       const text = str(message.text, 100_000);
       if (!text?.trim()) throw bad('text is required');
+      let to;
+      if (Array.isArray(message.to)) {
+        if (message.to.length > 0) {
+          to = [];
+          for (const item of message.to.slice(0, 32)) {
+            const clean = str(item, 128)?.trim();
+            if (!clean) throw bad('each entry in to must be a non-empty string');
+            to.push(clean);
+          }
+        }
+      } else if (message.to !== undefined && message.to !== null) {
+        to = str(message.to, 128);
+        if (to === undefined) throw bad('to must be a string or an array of strings');
+      }
       // `files`: [{name, mediaType, data}] with base64 data (room-files.js). An older host does not read them.
-      await hub.rooms.say({ room: str(message.room, 64), to: str(message.to, 128), text, ...(message.files === undefined ? {} : { files: message.files }) });
+      await hub.rooms.say({ room: str(message.room, 64), to, text, ...(message.files === undefined ? {} : { files: message.files }) });
       return {};
     },
     // The bytes of a file said in a room, from the host that kept them.

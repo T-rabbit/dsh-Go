@@ -1267,6 +1267,7 @@ export class AgentHub {
     // Removing a registration only prevents future processes, not reattachment.
     const requestedKey = target.kind === 'resume' ? `${backendId}/${target.sessionId}` : undefined;
     if (this.#live.has(requestedKey)) {
+      this.#peers?.rooms?.resumed?.(requestedKey);
       if (mode) await this.#applyStartMode(requestedKey, mode, true, { persistPrefs });
       return requestedKey;
     }
@@ -1356,6 +1357,7 @@ export class AgentHub {
       endLeases();
       // The backend resolved the target to a session that is already live.
       await this.#disposeSession(key, session);
+      this.#peers?.rooms?.resumed?.(key);
       if (mode) await this.#applyStartMode(key, mode, true, { persistPrefs });
       return key;
     }
@@ -1406,6 +1408,7 @@ export class AgentHub {
     this.#live.set(key, live);
     this.#closedLogs.delete(key);
     this.#mcpKeys.set(key, mcpKey);
+    this.#peers?.rooms?.resumed?.(key);
     for (const batch of buffered) {
       const fresh = batch.filter(event => event.seq === undefined || event.seq > watermark);
       if (fresh.length) this.#receive(live, fresh);

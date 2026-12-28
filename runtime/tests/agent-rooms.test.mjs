@@ -1429,3 +1429,142 @@ test('room-seat-rename updates and clears seat names without resetting live sess
   assert.ok(heardTotal('a/') > heardBeforeA, 'multi-word @mention woke Code Reviewer');
   assert.equal(heardTotal('c/'), heardBeforeC, 'shorter prefix seat "Code" on same host was NOT woken');
 });
+
+test('multi-@mentions, unambiguous tail aliases, code masking, and multi-to array merging', async t => {
+  const s = await stage(t, ['agy', 'codex', 'dsh'], async ({ agent, text }) => {
+    if (/opened a room/.test(text)) return 'PASS';
+    return `${agent} ack`;
+  });
+  const id = await s.rooms.open({ agents: ['agy', 'codex', 'dsh'], cwd: '/work', text: 'alias test' });
+  await s.settle();
+
+  await s.rooms.renameSeat({ room: id, seat: 'agy', name: '总指挥-小七' });
+  await s.rooms.renameSeat({ room: id, seat: 'codex', name: '执行官-花花' });
+  await s.rooms.renameSeat({ room: id, seat: 'dsh', name: '审查官-宁宁' });
+
+  const heardCount = prefix => [...s.sessions.entries()]
+    .filter(([k]) => k.startsWith(prefix))
+    .reduce((sum, [, sess]) => sum + sess.heard.length, 0);
+  const lastUserSay = () => s.room(id).all().filter(rec => rec.by === 'you' && rec.say).at(-1);
+
+  // 1) @小七, @总指挥-小七, @agy all hit agy only
+  for (const text of ['@小七 查一下状态', '@总指挥-小七 查一下状态', '@agy check status']) {
+    const before = { agy: heardCount('agy/'), codex: heardCount('codex/'), dsh: heardCount('dsh/') };
+    await s.rooms.say({ room: id, text });
+    await s.settle();
+    assert.deepEqual(lastUserSay().to, ['agy'], `expected ['agy'] for: ${text}`);
+    assert.equal(heardCount('agy/'), before.agy + 1);
+    assert.equal(heardCount('codex/'), before.codex);
+    assert.equal(heardCount('dsh/'), before.dsh);
+  }
+
+  // 2) @小七 @花花 resolves ['agy', 'codex'] in order and wakes ONLY those two (dsh stays quiet)
+  {
+    const before = { agy: heardCount('agy/'), codex: heardCount('codex/'), dsh: heardCount('dsh/') };
+    await s.rooms.say({ room: id, text: '@小七 @花花 联调一下' });
+    await s.settle();
+    assert.deepEqual(lastUserSay().to, ['agy', 'codex']);
+    assert.equal(heardCount('agy/'), before.agy + 1);
+    assert.equal(heardCount('codex/'), before.codex + 1);
+    assert.equal(heardCount('dsh/'), before.dsh, 'unmentioned dsh must NOT be woken');
+  }
+
+  // 3) Chinese text immediately following alias / punctuation: @小七帮我看下, @小七，@花花请查收
+  {
+    const before = { agy: heardCount('agy/'), codex: heardCount('codex/'), dsh: heardCount('dsh/') };
+    await s.rooms.say({ room: id, text: '@小七帮我看下' });
+    await s.settle();
+    assert.deepEqual(lastUserSay().to, ['agy']);
+    assert.equal(heardCount('agy/'), before.agy + 1);
+    assert.equal(heardCount('codex/'), before.codex);
+    assert.equal(heardCount('dsh/'), before.dsh);
+  }
+  {
+    const before = { agy: heardCount('agy/'), codex: heardCount('codex/'), dsh: heardCount('dsh/') };
+    await s.rooms.say({ room: id, text: '@小七，@花花请查收' });
+    await s.settle();
+    assert.deepEqual(lastUserSay().to, ['agy', 'codex']);
+    assert.equal(heardCount('agy/'), before.agy + 1);
+    assert.equal(heardCount('codex/'), before.codex + 1);
+    assert.equal(heardCount('dsh/'), before.dsh);
+  }
+
+  // 4) Pure ASCII prefix must NOT false-match (@agyment), and emails/paths/inline code/code blocks must NOT wake targets
+  for (const text of [
+    'contact a@codex.com for details',
+    'path is a/b@codex in repo',
+    'inline `@agy` decorator',
+    'fenced:\n```\n@小七 @花花\n```',
+    'word @agyment is not agy',
+  ]) {
+    await s.rooms.say({ room: id, text });
+    await s.settle();
+    assert.deepEqual(lastUserSay().to, [], `must not parse mentions from: ${text}`);
+  }
+
+  // 5) Ambiguous tail alias (two seats ending with -小明): @小明 and @小明帮我看下 return [], full name still works
+  await s.rooms.renameSeat({ room: id, seat: 'agy', name: '研发-小明' });
+  await s.rooms.renameSeat({ room: id, seat: 'codex', name: '测试-小明' });
+  for (const text of ['@小明 查一下', '@小明帮我看下']) {
+    await s.rooms.say({ room: id, text });
+    await s.settle();
+    assert.deepEqual(lastUserSay().to, [], `ambiguous tail alias must not pick arbitrarily for: ${text}`);
+  }
+  {
+    const before = { agy: heardCount('agy/'), codex: heardCount('codex/'), dsh: heardCount('dsh/') };
+    await s.rooms.say({ room: id, text: '@研发-小明 请确认' });
+    await s.settle();
+    assert.deepEqual(lastUserSay().to, ['agy']);
+    assert.equal(heardCount('agy/'), before.agy + 1);
+    assert.equal(heardCount('codex/'), before.codex);
+    assert.equal(heardCount('dsh/'), before.dsh);
+  }
+
+  // 6) commands room-say & rooms.say: array `to`, merged with body @mentions, deduped, and strict validation on bad `to`
+  await s.rooms.renameSeat({ room: id, seat: 'agy', name: '总指挥-小七' });
+  await s.rooms.renameSeat({ room: id, seat: 'codex', name: '执行官-花花' });
+  const cmds = createAgentCommands({ rooms: s.rooms });
+  {
+    const before = { agy: heardCount('agy/'), codex: heardCount('codex/'), dsh: heardCount('dsh/') };
+    const res = await runAgentCommand(cmds, { op: 'room-say', room: id, to: ['agy', 'codex'], text: 'array target test' });
+    assert.equal(res.ok, true);
+    await s.settle();
+    assert.deepEqual(lastUserSay().to, ['agy', 'codex']);
+    assert.equal(heardCount('agy/'), before.agy + 1);
+    assert.equal(heardCount('codex/'), before.codex + 1);
+    assert.equal(heardCount('dsh/'), before.dsh);
+  }
+  {
+    const before = { agy: heardCount('agy/'), codex: heardCount('codex/'), dsh: heardCount('dsh/') };
+    const res = await runAgentCommand(cmds, { op: 'room-say', room: id, to: ['agy'], text: '@花花 和 @小七 一起看' });
+    assert.equal(res.ok, true);
+    await s.settle();
+    assert.deepEqual(lastUserSay().to, ['agy', 'codex']);
+    assert.equal(heardCount('agy/'), before.agy + 1);
+    assert.equal(heardCount('codex/'), before.codex + 1);
+    assert.equal(heardCount('dsh/'), before.dsh);
+  }
+  {
+    // Empty `to: []` falls back to body mentions (or broadcast when body has none).
+    const before = { agy: heardCount('agy/'), codex: heardCount('codex/'), dsh: heardCount('dsh/') };
+    const res = await runAgentCommand(cmds, { op: 'room-say', room: id, to: [], text: '@宁宁 单独看下' });
+    assert.equal(res.ok, true);
+    await s.settle();
+    assert.deepEqual(lastUserSay().to, ['dsh']);
+    assert.equal(heardCount('dsh/'), before.dsh + 1);
+    assert.equal(heardCount('agy/'), before.agy);
+    assert.equal(heardCount('codex/'), before.codex);
+  }
+  {
+    // Invalid entries in `to` MUST fail instead of silently downgrading to broadcast.
+    const beforeSayCount = s.room(id).all().length;
+    const badMissing = await runAgentCommand(cmds, { op: 'room-say', room: id, to: ['agy', 'nonexistent'], text: 'must fail' });
+    assert.equal(badMissing.ok, false);
+    const badEmpty = await runAgentCommand(cmds, { op: 'room-say', room: id, to: ['agy', ''], text: 'must fail' });
+    assert.equal(badEmpty.ok, false);
+    const badType = await runAgentCommand(cmds, { op: 'room-say', room: id, to: ['agy', 123], text: 'must fail' });
+    assert.equal(badType.ok, false);
+    await assert.rejects(s.rooms.say({ room: id, to: ['agy', 'nonexistent'], text: 'must fail' }), /there is no nonexistent/);
+    assert.equal(s.room(id).all().length, beforeSayCount, 'rejected room-say must not publish or broadcast');
+  }
+});

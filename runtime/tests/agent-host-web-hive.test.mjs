@@ -132,11 +132,16 @@ test('WebDSH joins only invited chats, both sides can ask and wait, ACP returns 
   assert.equal(active.tools.size, 5);
   assert.match(await active.invoke('peers', {}), /You are dsh\/active/);
   assert.deepEqual(await hive.driver.read('dsh/active'), []);
+  active.status = 'running';
+  active.emit('turn/start');
   await active.invoke('peers_send', { to: 'codex', message: 'review this' });
   assert.match(await active.invoke('peers_wait', { seconds: 2 }), /Codex answer/);
+  active.status = 'idle';
   active.emit('turn/end', { reason: { kind: 'completed' } });
+  peers.started('codex/one');
   await peers.call('codex/one', 'send', { to: 'dsh/active', message: 'follow up' });
   assert.match(await peers.call('codex/one', 'wait', { seconds: 2 }), /Web answer/);
+  peers.ended('codex/one');
   assert.equal(page.prompts[0].sessionId, 'active');
   const chat = await hive.driver.read('dsh/active');
   assert.equal(chat.length, 2);

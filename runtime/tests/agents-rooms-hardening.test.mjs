@@ -308,6 +308,7 @@ function peerFixture() {
 
 test('duplicate wait rejects without replacing the first waiter', async () => {
   const { peers, send } = peerFixture();
+  peers.started('a/1');
   await send('b/1');
   const first = peers.call('a/1', 'wait');
   await assert.rejects(peers.call('a/1', 'wait'), /already waiting/);
@@ -410,7 +411,8 @@ test('increasing maxLive wakes an already blocked start', { timeout: 4000 }, asy
 });
 
 test('budget reservations cap simultaneous sends and failed or aborted opens refund the budget', async () => {
-  const { send, opened, release } = peerFixture(), abort = new AbortController();
+  const { peers, send, opened, release } = peerFixture(), abort = new AbortController();
+  peers.started('a/1');
   await assert.rejects(send('missing'), /there is no/);
   const pending = send('b', abort.signal);
   await opened.promise;

@@ -52,50 +52,107 @@ export function nextTaskId(board, make = shortId) {
 const stripHost = value => (typeof value === 'string' ? value.split('@')[0] : value);
 const hostOf = value => (typeof value === 'string' && value.includes('@') ? value.slice(value.lastIndexOf('@') + 1) : undefined);
 const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const NON_ASCII = /[^\x00-\x7f]/;
+const maskCode = text => text
+  .replace(/```[\s\S]*?```/g, match => ' '.repeat(match.length))
+  .replace(/`[^`\n]+`/g, match => ' '.repeat(match.length));
+const tailAliasOf = seat => {
+  const name = typeof seat?.name === 'string' ? seat.name.trim() : '';
+  if (!name) return undefined;
+  const parts = name.split(/[-_·•/—–\s]+/).filter(Boolean);
+  if (parts.length < 2) return undefined;
+  const tail = parts[parts.length - 1];
+  return tail.length >= 2 && tail !== name ? tail : undefined;
+};
+const uniqueMatch = (list, pred) => {
+  let hit;
+  for (const item of list) {
+    if (!pred(item)) continue;
+    if (hit) return undefined;
+    hit = item;
+  }
+  return hit;
+};
 const findSeat = (seats, ref) => {
   if (typeof ref !== 'string') return undefined;
   const exact = ref.trim();
   if (!exact) return undefined;
-  const direct = seats.get(exact) ?? [...seats.values()].find(seat => seat.name === exact);
-  if (direct) return direct;
+  const list = [...seats.values()];
   const clean = stripHost(exact);
+  const byId = seats.get(exact) ?? (clean ? seats.get(clean) : undefined);
+  if (byId) return byId;
+  const foldedExact = foldAscii(exact);
+  const folded = clean ? foldAscii(clean) : foldedExact;
+  const byName = list.find(seat => seat.name === exact)
+    ?? (clean ? list.find(seat => seat.name === clean) : undefined)
+    ?? list.find(seat => seat.name && (foldAscii(seat.name) === foldedExact || foldAscii(seat.name) === folded));
+  if (byName) return byName;
   if (!clean) return undefined;
-  const folded = foldAscii(clean);
-  return seats.get(clean)
-    ?? [...seats.values()].find(seat => seat.name === clean)
-    ?? [...seats.values()].find(seat => seat.name && foldAscii(seat.name) === folded);
+  const byTail = uniqueMatch(list, seat => {
+    const tail = tailAliasOf(seat);
+    return tail !== undefined && foldAscii(tail) === folded;
+  });
+  if (byTail) return byTail;
+  return uniqueMatch(list, seat => typeof seat.label === 'string' && seat.label.trim() !== '' && foldAscii(seat.label.trim()) === folded);
 };
 const mentionsOf = (text, seats, selfId) => {
-  const raw = String(text ?? '');
-  const found = [];
+  const masked = maskCode(String(text ?? ''));
+  const hits = [];
   const spans = [];
   const overlaps = (start, end) => spans.some(([s, e]) => start < e && end > s);
+  const list = [...seats.values()];
   // Match multi-word custom names longest-first so shorter prefixes (e.g. `@Code` vs `@Code Reviewer`) do not double-wake.
-  const spaced = [...seats.values()]
+  const spaced = list
     .filter(seat => seat.id !== selfId && seat.name && /\s/.test(seat.name))
     .sort((a, b) => b.name.length - a.name.length);
   if (spaced.length > 0) {
-    const foldedRaw = foldAscii(raw);
+    const foldedMasked = foldAscii(masked);
     for (const seat of spaced) {
       const pattern = new RegExp(`(?<![A-Za-z0-9_./-])@${escapeRegex(foldAscii(seat.name))}(?![\\p{L}\\p{N}_/-])`, 'gu');
-      for (const match of foldedRaw.matchAll(pattern)) {
+      for (const match of foldedMasked.matchAll(pattern)) {
         const start = match.index ?? 0;
         const end = start + match[0].length;
         if (overlaps(start, end)) continue;
         spans.push([start, end]);
-        if (!found.includes(seat.id)) found.push(seat.id);
+        hits.push({ start, id: seat.id });
       }
     }
   }
-  for (const match of raw.matchAll(/(?<![A-Za-z0-9_./-])@([\p{L}\p{N}_-]+)(?![A-Za-z0-9_/-])/gu)) {
+  const fullNames = new Set(list.filter(seat => seat.name).map(seat => foldAscii(seat.name)));
+  const tailCounts = new Map();
+  for (const seat of list) {
+    const tail = tailAliasOf(seat);
+    if (!tail) continue;
+    const key = foldAscii(tail);
+    tailCounts.set(key, (tailCounts.get(key) ?? 0) + 1);
+  }
+  const prefixCandidates = [];
+  for (const seat of list) {
+    if (seat.name && NON_ASCII.test(seat.name)) {
+      prefixCandidates.push({ folded: foldAscii(seat.name), seat, full: true });
+    }
+    const tail = tailAliasOf(seat);
+    if (tail && NON_ASCII.test(tail)) {
+      const key = foldAscii(tail);
+      if (tailCounts.get(key) === 1 && !fullNames.has(key)) {
+        prefixCandidates.push({ folded: key, seat, full: false });
+      }
+    }
+  }
+  prefixCandidates.sort((a, b) => b.folded.length - a.folded.length || Number(b.full) - Number(a.full));
+  for (const match of masked.matchAll(/(?<![A-Za-z0-9_./-])@([\p{L}\p{N}_-]+)(?![A-Za-z0-9_/-])/gu)) {
     const start = match.index ?? 0;
     const end = start + match[0].length;
     if (overlaps(start, end)) continue;
     const token = match[1];
+    const foldedToken = foldAscii(token);
     const seat = findSeat(seats, token)
-      ?? [...seats.values()].find(each => each.name && /[^\x00-\x7f]/.test(each.name) && token.startsWith(each.name));
-    if (seat && seat.id !== selfId && !found.includes(seat.id)) found.push(seat.id);
+      ?? prefixCandidates.find(each => foldedToken.startsWith(each.folded))?.seat;
+    if (seat && seat.id !== selfId) hits.push({ start, id: seat.id });
   }
+  hits.sort((a, b) => a.start - b.start);
+  const found = [];
+  for (const { id } of hits) if (!found.includes(id)) found.push(id);
   return found;
 };
 const headline = text => {
@@ -206,6 +263,7 @@ export class Rooms {
   #files;
   #logger;
   #loaded;
+  #ready = false;
   #rooms = new Map(); // id -> { id, log, seats: Map(id -> seat), ctx, tried, nudged, told }
   #writing = Promise.resolve();
   #stateWriting = Promise.resolve();
@@ -312,6 +370,7 @@ export class Rooms {
       if (savedState.rooms && Object.keys(savedState.rooms).length > 0) this.#saveState();
     }
     if (liveIds.size > 0) this.look();
+    this.#ready = true;
   }
 
   #store(name, rows) {
@@ -1159,6 +1218,7 @@ export class Rooms {
 
   /** A closed or parked session is live again: reattach its local room seats. */
   resumed(key) {
+    if (this.#disposed || !key) return;
     let reattached = false;
     for (const room of this.#rooms.values()) {
       if (room.log.deleted) continue;
@@ -1170,6 +1230,11 @@ export class Rooms {
       }
     }
     if (reattached) this.look();
+    if (!this.#ready) {
+      void this.#loaded.then(() => {
+        if (!this.#disposed && this.#peers.describe(key)) this.resumed(key);
+      }, () => {});
+    }
   }
 
   /** Clear local seat handles referencing a deleted session so the seat starts afresh on next wake. */
@@ -2160,13 +2225,22 @@ export class Rooms {
   /** `files` as the channel carries them (room-files.js): they are kept here, and the record only describes them. */
   async say({ room: id, to, text, files = [] }) {
     await this.#loaded;
-    const room = this.#known(id), seat = to ? findSeat(room.seats, to) : undefined;
-    if (to && !seat) throw new PeerError(`there is no ${to} in this room`);
+    const room = this.#known(id);
+    const explicitRefs = Array.isArray(to)
+      ? to
+      : (typeof to === 'string' ? (to.trim() ? [to] : []) : (to === undefined || to === null ? [] : [to]));
+    const explicitIds = [];
+    for (const ref of explicitRefs) {
+      if (typeof ref !== 'string' || !ref.trim()) throw new PeerError(`there is no ${ref} in this room`);
+      const seat = findSeat(room.seats, ref);
+      if (!seat) throw new PeerError(`there is no ${ref} in this room`);
+      explicitIds.push(seat.id);
+    }
     const kept = await this.#keep(room, decodeAttachments(files));
     await this.#transact(room, () => {
       const tx = this.#stage(room.id, room);
       tx.resume();
-      const targets = seat ? [seat.id] : mentionsOf(text, room.seats, YOU);
+      const targets = [...new Set([...explicitIds, ...mentionsOf(text, room.seats, YOU)])];
       tx.say(YOU, text, targets, kept.length > 0 ? { files: kept } : {});
       return { target: room, tx };
     });

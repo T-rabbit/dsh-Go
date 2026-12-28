@@ -32,6 +32,7 @@ async function pair(t, answer = () => 'reply') {
   const cutA = connect(a.node, phone), cutB = connect(b.node, phone);
   await until(() => a.rooms.others.agents().length && b.rooms.others.agents().length);
   const key = await a.open('claude'), to = b.rooms.self;
+  a.peers.started(key);
   const send = args => a.peers.call(key, 'send', { to: `codex@${to}`, ...args });
   return { a, b, phone, cutA, cutB, key, send };
 }
@@ -63,6 +64,7 @@ test('a delayed open from a retired node cannot answer a reused local ask number
   connect(next.node, phone);
   await until(() => b.rooms.others.nodeOf(a.rooms.self) === 'A-new' && next.rooms.others.agents().length);
   const key = await next.open('claude');
+  next.peers.started(key);
   assert.match(await next.peers.call(key, 'send', { to: `codex@${b.rooms.self}`, message: 'new-job' }), /^a1 /);
   await until(() => calls === 2);
   old.resolve('/work');
