@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate as settle } from 'node:timers/promises';
 import { installDOM } from './web-dom.mjs';
+import { buildModel } from '../web/lib/state/hive-model.js';
 import { t as translate } from '../web/lib/state/l10n.js';
 import { createHivePanel } from '../web/ui/hive-panel.js';
 import { openSeat } from '../web/ui/seat-config.js';
@@ -17,27 +18,34 @@ const expected = {
 function editor(t, lang) {
   installDOM(t);
   t.mock.method(globalThis, 'fetch', async () => Response.json({ agents: {}, presets: [] }));
-  const seat = { id: 's' };
   const calls = [];
   const root = document.createElement('main');
   const ctx = {
     lang, t: (key, params) => translate(lang, key, params),
-    model: { rooms: [{ id: 'r', seats: [seat] }] },
     modal(node) { root.append(node); return () => node.remove(); },
     async call(op, patch) { calls.push({ op, patch }); },
   };
   const panel = createHivePanel(ctx);
   t.after(() => panel.destroy());
-  async function open(agent, mode) {
-    Object.assign(seat, { agent, mode });
-    openSeat(ctx, 'r', seat.id);
+  async function open(agent, mode, session) {
+    ctx.model = buildModel({
+      devices: [{ id: 'host', agents: [agent], defaultModes: { [agent]: session?.fallback }, sessions: session ? [
+        { agent, key: agent + '/other', room: 'other', seat: 's', mode: 'plan' },
+        { agent, key: agent + '/bound', room: 'r', seat: 's', mode: session.mode },
+      ] : [] }],
+      rooms: [{ id: 'r', records: [
+        { id: '1', at: [1, 'host'], seat: { id: 's', agent, node: 'host', mode } },
+      ] }],
+    });
+    openSeat(ctx, 'r', 's');
     const select = root.querySelector('.hw-seat-mode');
     await settle(); // the async model picker must not change the permissions
     assert.equal(root.querySelector('.hw-seat-mode'), select);
     const options = select.children;
     const current = options.filter(o => o.value === select.value);
     assert.equal(current.length, 1);
-    panel.update({ cell: seat, model: ctx.model });
+    const cell = ctx.model.cell(ctx.model.room('r').cells.s);
+    panel.update({ cell, model: ctx.model });
     assert.equal(panel.el.querySelector('.hv-panel__pill').textContent, current[0].textContent);
     return select;
   }
@@ -48,8 +56,57 @@ function editor(t, lang) {
     assert.equal(calls.at(-1).op, 'room-seat-config');
     return calls.at(-1).patch;
   }
-  return { open, save, root, ctx };
+  return { open, save, root, ctx, calls };
 }
+
+test('the editor follows the bound session and sends an explicit return to the default', async t => {
+  const { open, save } = editor(t, 'zh');
+  for (const [agent, mode, target] of [
+    ['dsh', 'bypassPermissions', 'default'], ['codex', 'full-access', 'auto'],
+    ['codex', 'read-only', 'auto'], ['acp:agy', 'accept-edits', 'default'], ['claude', 'plan', 'default'],
+  ]) {
+    for (const stored of [undefined, target]) {
+      const select = await open(agent, stored, { mode });
+      assert.equal(select.value, mode);
+      select.value = target;
+      const patch = await save();
+      assert.equal(patch.mode, target);
+      assert.equal((await open(agent, patch.mode, { mode: target })).value, target);
+      assert.ok(!Object.hasOwn(await save(), 'mode'));
+    }
+  }
+});
+
+test('cancel, unchanged saves and unrelated edits leave the bound permission alone', async t => {
+  const { open, save, root, ctx, calls } = editor(t, 'en');
+  const session = { mode: 'bypassPermissions' };
+  const initial = await open('dsh', 'default', session);
+  assert.equal(initial.value, session.mode);
+  assert.ok(!Object.hasOwn(await save(), 'mode'));
+  const close = openSeat(ctx, 'r', 's');
+  root.querySelector('.hw-seat-mode').value = 'default';
+  close();
+  assert.equal(calls.length, 1);
+  const select = await open('dsh', 'default', session);
+  select.value = 'default';
+  select.value = session.mode;
+  root.querySelector('input').value = 'Reviewer';
+  const [model, effort] = root.querySelectorAll('.hw-picker-select');
+  model.value = 'test-model';
+  effort.value = 'high';
+  const patch = await save();
+  assert.deepEqual([patch.name, patch.model, patch.effort], ['Reviewer', 'test-model', 'high']);
+  assert.ok(!Object.hasOwn(patch, 'mode'));
+});
+
+test('without a session mode the saved seat takes precedence over the device default', async t => {
+  const { open, save } = editor(t, 'zh');
+  for (const stored of ['auto', undefined]) {
+    const select = await open('codex', stored, { fallback: 'read-only' });
+    assert.equal(select.value, stored ?? 'read-only');
+    assert.ok(!Object.hasOwn(await save(), 'mode'));
+  }
+});
 
 test('a failed save keeps the exact AGY mode for retry, and reverting omits mode', async t => {
   const { open, save, root, ctx } = editor(t, 'zh');

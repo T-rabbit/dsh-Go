@@ -122,6 +122,54 @@ for (const [variant, Hub, makeCommands, runCmd] of [
   ['agent-host', HostHub, hostCommands, hostRun],
   ['bridge', BridgeHub, bridgeCommands, bridgeRun],
 ]) {
+  test(`${variant}: explicit seat config reconciles a bound session with a missing or matching seat mode`, async t => {
+    const root = mkdtempSync(join(tmpdir(), 'hive-session-mode-'));
+    const fake = makeBackendModule();
+    const hub = new Hub({ dataRoot: root, load: async () => fake.module, peers: [] });
+    t.after(async () => { await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
+    const ops = makeCommands(hub);
+    await hub.list();
+    for (const [agent, mode, target, stored] of [
+      ['codex', 'full-access', 'auto', 'auto'], ['claude', 'plan', 'default', 'default'],
+      ['codex', 'read-only', 'auto', undefined],
+    ]) {
+      const key = await hub.start({ backendId: agent, target: { kind: 'create', cwd: '/work' }, mode });
+      const { room } = ok(await runCmd(ops, {
+        op: 'room-open', text: 'Check', members: [{ agent, session: key, mode: stored }],
+      }));
+      const configure = patch => runCmd(ops, { op: 'room-seat-config', room, seat: agent, ...patch }).then(ok);
+      const records = () => hub.node.feed('t/' + room).entries.size;
+      assert.equal(hub.peers.describe(key).mode, mode);
+      fake.modeCalls.length = 0;
+      assert.equal((await configure({})).seat.mode, stored);
+      await configure({ name: 'Reviewer' });
+      assert.deepEqual(fake.modeCalls, []);
+      assert.equal(hub.peers.describe(key).mode, mode);
+      const before = records();
+      const result = await configure({ mode: target });
+      assert.equal(result.seat.mode, target);
+      assert.equal(result.reset, false);
+      assert.equal(hub.peers.describe(key).mode, target);
+      assert.equal((await hub.capabilities(key)).modes.current, target);
+      assert.deepEqual(fake.modeCalls, [[key, target]]);
+      await configure({ mode: target });
+      assert.equal(records(), before + (stored ? 0 : 1), 'only changes to the stored mode need a room record');
+      assert.equal(fake.modeCalls.length, 1, 'already aligned');
+      await hub.setMode(key, mode);
+      await configure({ mode: target, name: 'Renamed' });
+      assert.equal(hub.peers.describe(key).mode, target);
+      assert.deepEqual(fake.modeCalls.slice(1), [[key, mode], [key, target]]);
+
+      await hub.setMode(key, mode);
+      t.mock.method(hub.peers, 'setMode', async () => { throw new Error('mode rejected'); }, { times: 1 });
+      const rejected = await runCmd(ops, { op: 'room-seat-config', room, seat: agent, mode: target });
+      assert.equal(rejected.ok, false);
+      assert.equal(hub.peers.describe(key).mode, mode);
+      await configure({ mode: target });
+      assert.equal(hub.peers.describe(key).mode, target);
+    }
+  });
+
   test(`${variant}: phone marker injects IS_SANDBOX=1 even when parent process UID is non-zero`, async t => {
     const saved = {
       DSH_GO_RUNTIME_ROOT: process.env.DSH_GO_RUNTIME_ROOT,
@@ -431,6 +479,16 @@ test('Hive room-open with per-agent modes and room-seat-mode (live + asleep + cr
   const homeHere = (await home.hub.peers.around()).sessions.find(s => s.key === claudeKey);
   assert.equal(homeHere.mode, 'bypassPermissions');
   assert.equal(homeHere.syntheticBypass, true);
+
+  // A direct session edit on the owning host can diverge from the last replicated seat mode.
+  await desk.hub.setMode(codexKey, 'full-access');
+  const configureCodex = patch => hostRun(home.ops, { op: 'room-seat-config', room: roomId, seat: 'codex', ...patch }).then(ok);
+  const before = desk.fake.modeCalls.length;
+  await configureCodex({ name: 'Reviewer' });
+  await configureCodex({ mode: 'read-only' });
+  for (let i = 0; i < 200 && desk.hub.peers.describe(codexKey).mode !== 'read-only'; i++) await sleep(10);
+  assert.equal(desk.hub.peers.describe(codexKey).mode, 'read-only');
+  assert.deepEqual(desk.fake.modeCalls.slice(before), [[codexKey, 'read-only']]);
 
   // Park a permission on desk's codex (currently read-only), then change its seat mode from HOME via room-seat-mode!
   desk.fake.sessions[0].parkPermission({ requestId: 'p-codex', toolName: 'Bash', options: [{ id: 'allow-once', kind: 'allow-once' }, { id: 'reject', kind: 'reject' }] });

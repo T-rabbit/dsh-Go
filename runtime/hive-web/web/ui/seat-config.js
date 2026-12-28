@@ -1,6 +1,7 @@
 import { el, button } from '../lib/dom.js';
 import { L, TR, seatName } from './room-chronicle.js';
 import { modeOptionsFor } from './hive-modes.js';
+import { cellOfSeat } from './hive-rooms.js';
 import { collectRecentCwds, createDirPicker, createModelEffortControls, loadModelOptions } from './pickers.js';
 
 function valueOf(seat, key, fallback = '') { return seat?.[key] == null ? fallback : String(seat[key]); }
@@ -20,7 +21,9 @@ export function openSeat(ctx, roomId, seatId) {
     compact: false,
   });
   const mode = el('select', 'hw-input hw-seat-mode');
-  const { options, selected } = modeOptionsFor(ctx, seat.agent, seat.mode);
+  // A conversation brought into the room can already have its own permission mode.
+  const currentMode = seat.session?.mode ?? seat.mode ?? cellOfSeat(ctx.model, room, seat)?.mode;
+  const { options, selected } = modeOptionsFor(ctx, seat.agent, currentMode);
   for (const { id, label } of options) {
     const option = el('option', '', label);
     option.value = id;

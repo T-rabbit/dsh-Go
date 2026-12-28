@@ -727,7 +727,12 @@ export class Rooms {
       this.#saveState();
       if (!reset && applyLive && seat?.node === this.#self && seat.key) {
         const key = seat.key;
-        const modeChanged = applyMode && seat.mode !== prev?.mode;
+        // A remote edit can reselect the recorded mode. Don't replay older requests over a newer binding.
+        const reselected = seat.mode === prev?.mode && record.seatRebind.mode && record.seatRebind.mode === seat.mode
+          && this.#peers.describe(key)?.mode !== seat.mode
+          && room.log.all().findLast(({ seatMode, seatRebind }) => seatMode?.seat === id
+            || (seatRebind?.seat === id && (seatRebind.reset || Object.hasOwn(seatRebind, 'mode')))) === record;
+        const modeChanged = applyMode && (seat.mode !== prev?.mode || reselected);
         const modelChanged = seat.model !== prev?.model && Boolean(seat.model);
         const effortChanged = seat.effort !== prev?.effort;
         if (modeChanged || modelChanged || effortChanged) {
@@ -2499,25 +2504,22 @@ export class Rooms {
       const nameChanged = hasName && nextName !== (seat.name ?? '');
       if (nameChanged && nextName) assertUniqueSeatName(nextName, current.seats, seat.id);
       const cwdChanged = hasCwd && (nextCwd ?? undefined) !== (seat.cwd ?? undefined);
-      const modeChanged = hasMode && (nextMode ?? undefined) !== (seat.mode ?? undefined);
       const modelChanged = hasModel && (nextModel ?? undefined) !== (seat.model ?? undefined);
       const effortChanged = hasEffort && (nextEffort ?? undefined) !== (seat.effort ?? undefined);
       const shouldReset = Boolean(reset === true || agentChanged || cwdChanged || cleanSession);
-
-      if (!shouldReset && !nameChanged && !modeChanged && !modelChanged && !effortChanged) {
-        return { target: current, tx: this.#stage(current.id, current), result: { seatId: seat.id, seat: seatView(seat), reset: false, applyHere: false } };
-      }
-
-      const hadLocalBinding = seat.node === this.#self && Boolean(seat.key || seat.handle);
       const applyHere = Boolean(!shouldReset && seat.node === this.#self && seat.key);
+      // Only the owning host can compare the request with its live session.
+      const forwardMode = nextMode != null && !shouldReset && seat.node !== this.#self;
+      const writeMode = hasMode && ((nextMode ?? undefined) !== seat.mode || forwardMode);
+      const hadLocalBinding = seat.node === this.#self && Boolean(seat.key || seat.handle);
       const tx = this.#stage(current.id, current);
-      tx.put(YOU, {
+      if (shouldReset || nameChanged || writeMode || modelChanged || effortChanged) tx.put(YOU, {
         seatRebind: {
           seat: seat.id,
           ...(agentChanged ? { agent: spec.agent, node: nextNode, label: spec.label } : {}),
           ...(nameChanged ? { name: nextName } : {}),
           ...(cwdChanged ? { cwd: nextCwd } : {}),
-          ...(modeChanged ? { mode: nextMode } : {}),
+          ...(writeMode ? { mode: nextMode } : {}),
           ...(modelChanged ? { model: nextModel } : {}),
           ...(effortChanged ? { effort: nextEffort } : {}),
           ...(shouldReset ? { reset: true } : {}),
@@ -2539,7 +2541,6 @@ export class Rooms {
           seat: seatView(nextSeat ?? seat),
           reset: shouldReset,
           applyHere: applyHere || Boolean(cleanSession),
-          modeChanged: modeChanged || Boolean(cleanSession && nextSeat?.mode),
           modelChanged: modelChanged || Boolean(cleanSession && nextSeat?.model),
           effortChanged: effortChanged || Boolean(cleanSession && nextSeat?.effort),
         },
@@ -2551,10 +2552,18 @@ export class Rooms {
       const key = liveSeat.key;
       const alive = () => !this.#disposed && !room.log.deleted && room.seats.get(result.seatId) === liveSeat && liveSeat.key === key;
       let updated = false;
-      if (result.modeChanged && alive()) {
-        const targetMode = liveSeat.mode ?? 'default';
-        await Promise.resolve(this.#peers.setMode(key, targetMode))
-          .then(() => { updated = true; }, error => this.#logger?.warn?.(`rooms: ${liveSeat.id} did not take mode ${targetMode} (${error?.message ?? error})`));
+      // A bound session may differ even if the room already stored this mode. Omission means leave it alone.
+      const applyMode = hasMode || (cleanSession && result.seat.mode);
+      const targetMode = result.seat.mode ?? 'default';
+      let modeError;
+      if (applyMode && alive() && liveSeat.mode === result.seat.mode && this.#peers.describe(key)?.mode !== targetMode) {
+        try {
+          await this.#peers.setMode(key, targetMode);
+          updated = true;
+        } catch (error) {
+          if (hasMode) modeError = error;
+          else this.#logger?.warn?.(`rooms: ${liveSeat.id} did not take mode ${targetMode} (${error?.message ?? error})`);
+        }
       }
       if (result.modelChanged && alive() && liveSeat.model) {
         await Promise.resolve(this.#peers.setModel?.(key, liveSeat.model))
@@ -2566,6 +2575,7 @@ export class Rooms {
           .then(() => { updated = true; }, error => this.#logger?.warn?.(`rooms: ${liveSeat.id} did not take effort ${targetEffort ?? 'default'} (${error?.message ?? error})`));
       }
       if (updated && !this.#disposed) this.look();
+      if (modeError) throw modeError;
     }
     const finalSeat = room.seats.get(result.seatId);
     return { seat: finalSeat ? seatView(finalSeat) : result.seat, reset: result.reset };
