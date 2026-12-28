@@ -4,6 +4,7 @@
 import { el, icon, syncChildren } from '../lib/dom.js';
 import { agoText } from './room-talk.js';
 import { agentIcon } from '../lib/brand.js';
+import { hiveStillMinutes } from '../lib/state/hive-model.js';
 
 const L = (ctx, key, params) => (typeof ctx.t === 'function' ? ctx.t(key, params ?? {}) : key);
 
@@ -162,7 +163,7 @@ export function createRoomBoard(ctx, roomId, opts = {}) {
       const seat = (room.seats ?? []).find((s) => s.id === task.who);
       const cell = seat ? cellFor(model, room, seat.id) : null;
       if ((task.step ?? 0) > 0 && !(Number(cell?.still) > 0)) return `${task.step}/${task.steps?.length ?? 0}`;
-      if (Number(cell?.still) > 0) return L(ctx, 'hiveStill', { minutes: Math.max(1, Math.round(Number(cell.still) / 60000)) });
+      if (Number(cell?.still) > 0) return L(ctx, 'hiveStill', { minutes: hiveStillMinutes(Number(cell.still), now) });
       return L(ctx, 'hiveBusy');
     }
     const waits = (task.needs ?? []).map((id) => tasks.find((t) => t.id === id)).filter((t) => t && t.state !== 'done');

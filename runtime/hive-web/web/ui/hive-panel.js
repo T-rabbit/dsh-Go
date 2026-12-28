@@ -7,6 +7,7 @@ import { avatarFor } from '../lib/brand.js';
 import { tx, listOf } from './hive-news.js';
 import { TR } from './room-chronicle.js';
 import { modeOptionsFor } from './hive-modes.js';
+import { hiveStillMinutes } from '../lib/state/hive-model.js';
 
 function cellStateText(ctx, cell) {
   if (cell.isYou) return tx(ctx, 'hiveOnline');
@@ -48,7 +49,7 @@ function buildCellBody(ctx, model, cell, now, opts) {
     box.append(el('p', 'hv-panel__doing', `${tx(ctx, 'hiveBusy')} · ${doingText(cell.doing) ?? ''}`));
   }
   if (Number(cell.still) > 0) {
-    const minutes = Math.max(1, Math.floor((now - Number(cell.still)) / 60000));
+    const minutes = hiveStillMinutes(Number(cell.still), now);
     box.append(el('p', 'hv-panel__still', tx(ctx, 'hiveStill', { minutes })));
   }
   if (task) {

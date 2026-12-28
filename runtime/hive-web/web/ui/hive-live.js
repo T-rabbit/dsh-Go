@@ -4,6 +4,7 @@
 
 import { el } from '../lib/dom.js';
 import { tx } from './hive-news.js';
+import { hiveStillMinutes as stillMinutes } from '../lib/state/hive-model.js';
 
 /** hiveLevel（hive_comb.dart:71-75）：有任务的按步数，没任务的在忙给一点蜜。 */
 export function hiveLevelOf(cell) {
@@ -13,9 +14,7 @@ export function hiveLevelOf(cell) {
   return ((Number(task.step) || 0) + 0.35) / ((steps || 1) + 0.35);
 }
 
-export function stillMinutes(since, now) {
-  return Math.max(1, Math.floor((now - since) / 60000));
-}
+export { stillMinutes };
 
 export function stillOf(cell) {
   const ts = Number(cell?.still);

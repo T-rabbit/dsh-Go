@@ -2,8 +2,11 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
+import { installDOM } from './web-dom.mjs';
 import { nextTheme } from '../web/lib/state/hive-front.js';
+import { t as translate } from '../web/lib/state/l10n.js';
 import { allAgents } from '../web/ui/new-room.js';
+import { createRoomBoard } from '../web/ui/room-board.js';
 import { stillOf } from '../web/ui/room-dock.js';
 
 const read = rel => readFileSync(new URL(rel, import.meta.url), 'utf8');
@@ -73,6 +76,31 @@ test('epoch-0 still is ignored everywhere a still timestamp is read', () => {
   assert.equal(stillOf({}), null);
   assert.equal(stillOf(null), null);
   assert.equal(stillOf({ still: 1700000000000 }), 1700000000000);
+});
+
+test('room board renders elapsed idle minutes from the session timestamp', t => {
+  installDOM(t);
+  const now = 1798430040000;
+  const room = {
+    id: 'room',
+    seats: [{ id: 'seat', agent: 'codex' }],
+    cells: { seat: 'cell' },
+    tasks: [{ id: 'task', state: 'doing', who: 'seat', step: 1, steps: ['first', 'second'] }],
+  };
+  const ctx = { t: (key, params) => translate('zh', key, params) };
+  for (const bare of [false, true]) {
+    const board = createRoomBoard(ctx, room.id, { bare });
+    for (const [still, expected] of [
+      [now - 3 * 60_000, '3 分钟没动静'],
+      [now - 3 * 60_000 - 59_999, '3 分钟没动静'],
+      [now + 60_000, '1 分钟没动静'],
+      [0, '1/2'],
+    ]) {
+      board.update({ now, rooms: [room], cells: [{ id: 'cell', still }] });
+      assert.equal(board.el.querySelector('.rm-task-state').textContent, expected);
+    }
+    board.destroy();
+  }
 });
 
 test('mobile room header keeps the single-layer room-name capsule and the composer textarea is vertically centred', () => {

@@ -5,6 +5,7 @@
 import { el, icon } from '../lib/dom.js';
 import { avatarFor } from '../lib/brand.js';
 import { tx, ago, headlineOf, listOf } from './hive-news.js';
+import { hiveStillMinutes } from '../lib/state/hive-model.js';
 
 export function seatName(seat) {
   return seat ? String(seat.name ?? seat.label ?? seat.agent ?? '') : '';
@@ -55,7 +56,7 @@ export function roomStatus(ctx, room, model, now) {
     const seat = seatById(room, task.who);
     const cell = cellOfSeat(model, room, seat);
     if (cell && Number(cell.still) > 0) {
-      const minutes = Math.max(1, Math.floor((now - Number(cell.still)) / 60000));
+      const minutes = hiveStillMinutes(Number(cell.still), now);
       if (minutes >= 4) return [tx(ctx, 'hiveStillWho', { agent: seatName(seat), minutes }), true];
     }
   }
@@ -87,7 +88,7 @@ function lastSaid(room) {
 function nowText(ctx, cell, now) {
   if (!cell) return null;
   if (Number(cell.still) > 0) {
-    return tx(ctx, 'hiveStill', { minutes: Math.max(1, Math.floor((now - Number(cell.still)) / 60000)) });
+    return tx(ctx, 'hiveStill', { minutes: hiveStillMinutes(Number(cell.still), now) });
   }
   if (cell.doing) return cell.doing.title || cell.doing.name || tx(ctx, 'hiveBusy');
   return null;

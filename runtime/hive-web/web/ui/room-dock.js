@@ -32,10 +32,6 @@ function seatName(seat) {
   return seat?.name || seat?.label || seat?.agent || seat?.id || '';
 }
 
-function stillMinutes(still, now = Date.now()) {
-  return Math.max(1, Math.round((now - still) / 60000));
-}
-
 /** `still` is a "last heard" epoch; 0/NaN/absent means no still signal (not the 1970 epoch). */
 export function stillOf(cell) {
   const ts = Number(cell?.still);
@@ -83,7 +79,7 @@ export function createRoomDock(ctx, roomId, options = {}) {
     else if (stuck) words = L(ctx, 'roomStuck', { task: stuck.title });
     else if (silent) words = L(ctx, 'hiveStillWho', {
       agent: seatName((room.seats ?? []).find((s) => s.id === silent.who)),
-      minutes: stillMinutes(stillOf(cellOfSeat(model, room, (room.seats ?? []).find((s) => s.id === silent.who) ?? {})) ?? 0, nowOf(model)),
+      minutes: hiveModel.hiveStillMinutes(stillOf(cellOfSeat(model, room, (room.seats ?? []).find((s) => s.id === silent.who) ?? {})), nowOf(model)),
     });
     else if (room.question) words = L(ctx, 'roomSideTasks');
     else words = `${done}/${tasks.length} · ${L(ctx, 'roomBoard')}`;
@@ -110,7 +106,7 @@ export function createRoomDock(ctx, roomId, options = {}) {
     const words = lead.waiting
       ? L(ctx, 'hiveWaitsForYou')
       : leadStill !== null
-        ? L(ctx, 'hiveStill', { minutes: stillMinutes(leadStill, nowOf(model)) })
+        ? L(ctx, 'hiveStill', { minutes: hiveModel.hiveStillMinutes(leadStill, nowOf(model)) })
         : (lead.doing?.title || lead.doing?.name || L(ctx, 'roomLiveThinking'));
     const card = el('section', 'rm-dock-card' + (isFront ? ' rm-dock-front' : ' rm-dock-behind'));
     card.dataset.card = 'live';
