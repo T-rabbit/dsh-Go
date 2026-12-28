@@ -51,6 +51,8 @@
 .hw-chron-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hw-chron-line-more { color: var(--muted); }.hw-chron-gap { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; min-height: 28px; }.hw-chron-gap-rail { width: 14px; height: 25px; margin-left: 0; border-left: 1px dashed var(--line); }.hw-chron-more { margin-left: 22px; border: 0; background: none; color: var(--accent); padding: 8px; }
 .hw-new-room, .hw-seat-config { padding: 0 20px calc(18px + var(--safe-bottom, 0px)); }
+.hw-seat-config .hw-field-label { grid-template-columns: minmax(0, 1fr); }
+.hw-seat-config select.hw-input { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hw-new-choice label { display: flex; align-items: center; flex: 1; gap: 10px; min-width: 0; min-height: 44px; }
 .hw-new-name { display: inline-flex; align-items: center; gap: 8px; }
 .hw-new-choice span, .hw-session-choice span { overflow-wrap: anywhere; min-width: 0; }
@@ -160,6 +162,7 @@
   .hw-modal, .hw-modal *, .hw-login, .hw-login-input { transition-duration: 0s !important; }
 }
 @media (pointer: coarse) {
+  .hw-seat-config select.hw-input { min-height: var(--touch); font-size: 16px; }
   .hw-modal input.hw-input:not([type="checkbox"]):not([type="radio"]),
   .hw-modal input.hw-seat-name-input:not([type="checkbox"]):not([type="radio"]),
   .hw-modal textarea.hw-new-prompt { font-size: 16px; }

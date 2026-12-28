@@ -6,19 +6,7 @@ import { el, icon } from '../lib/dom.js';
 import { avatarFor } from '../lib/brand.js';
 import { tx, listOf } from './hive-news.js';
 import { TR } from './room-chronicle.js';
-
-function modeLabel(ctx, mode) {
-  switch (mode) {
-    case 'default': return TR(ctx, '每次询问', 'Ask');
-    case 'auto': return TR(ctx, '默认', 'Auto');
-    case 'acceptEdits': return TR(ctx, '自动编辑', 'Accept edits');
-    case 'plan': return TR(ctx, '计划', 'Plan');
-    case 'read-only': return TR(ctx, '只读', 'Read-only');
-    case 'bypassPermissions':
-    case 'full-access': return TR(ctx, '完全访问', 'Full access');
-    default: return mode ? String(mode) : TR(ctx, '默认', 'Default');
-  }
-}
+import { modeOptionsFor } from './hive-modes.js';
 
 function cellStateText(ctx, cell) {
   if (cell.isYou) return tx(ctx, 'hiveOnline');
@@ -270,7 +258,8 @@ export function createHivePanel(ctx) {
       const dev = listOf(model && model.devices).find((each) => (each.id ?? each.host) === cell.host);
       if (dev && dev.name) meta.append(el('span', { class: 'hv-panel__device', title: dev.name }, dev.name));
       if (!cell.isYou) {
-        meta.append(el('span', 'hv-panel__pill', modeLabel(ctx, cell.mode)));
+        const { selected } = modeOptionsFor(ctx, cell.agent, cell.mode);
+        meta.append(el('span', { class: 'hv-panel__pill', title: selected.label }, selected.label));
       }
       const st = cellStateText(ctx, cell);
       if (st && (cell.isYou || cell.busy || cell.waiting || cell.task)) {

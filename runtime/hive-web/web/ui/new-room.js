@@ -1,10 +1,10 @@
 import { el, button, icon } from '../lib/dom.js';
 import { L, TR, agentName } from './room-chronicle.js';
+import { defaultModeFor } from './hive-modes.js';
 import { agentIcon } from '../lib/brand.js';
 import { collectRecentCwds, createDirPicker, createModelEffortControls, loadModelOptions } from './pickers.js';
 
 const MAX = 16;
-const modeDefault = (agent) => agent === 'codex' ? 'auto' : 'default';
 
 /** Online agents from model.devices[].agents (ids) and model.agents ({id,label,host}). */
 export function allAgents(model) {
@@ -295,7 +295,7 @@ export function openNew(ctx, roomId, opts = {}) {
       if (adding) {
         const specs = members.map((member) => ({
           agent: member.agent,
-          mode: modeDefault(member.agent),
+          mode: defaultModeFor(member.agent),
           ...(member.name ? { name: member.name } : {}),
           ...(member.model ? { model: member.model } : {}),
           ...(member.effort ? { effort: member.effort } : {}),
@@ -307,7 +307,7 @@ export function openNew(ctx, roomId, opts = {}) {
       } else {
         const specs = members.map((member, index) => ({
           agent: member.agent,
-          mode: modeDefault(member.agent),
+          mode: defaultModeFor(member.agent),
           first: mode === 'split' && index === Number(first.selectedIndex || 0),
           ...(member.name ? { name: member.name } : {}),
           ...(member.model ? { model: member.model } : {}),

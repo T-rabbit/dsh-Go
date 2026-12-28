@@ -1,5 +1,6 @@
 import { el, button } from '../lib/dom.js';
 import { L, TR, seatName } from './room-chronicle.js';
+import { modeOptionsFor } from './hive-modes.js';
 import { collectRecentCwds, createDirPicker, createModelEffortControls, loadModelOptions } from './pickers.js';
 
 function valueOf(seat, key, fallback = '') { return seat?.[key] == null ? fallback : String(seat[key]); }
@@ -18,21 +19,14 @@ export function openSeat(ctx, roomId, seatId) {
     effortValue: valueOf(seat, 'effort'),
     compact: false,
   });
-  const mode = el('select', 'hw-input');
-  for (const item of [
-    ['default', TR(ctx, '默认', 'Default')],
-    ['auto', L(ctx, 'hiveModeAuto')],
-    ['acceptEdits', TR(ctx, '自动编辑', 'Accept edits')],
-    ['plan', L(ctx, 'hiveModePlan')],
-    ['read-only', L(ctx, 'hiveModeReadOnly')],
-    ['bypassPermissions', L(ctx, 'hiveModeBypass')],
-    ['full-access', L(ctx, 'hiveModeBypass')],
-  ]) {
-    const option = el('option', '', item[1]);
-    option.value = item[0];
+  const mode = el('select', 'hw-input hw-seat-mode');
+  const { options, selected } = modeOptionsFor(ctx, seat.agent, seat.mode);
+  for (const { id, label } of options) {
+    const option = el('option', '', label);
+    option.value = id;
     mode.append(option);
   }
-  mode.value = valueOf(seat, 'mode', 'default');
+  mode.value = selected.id;
   const dirPicker = createDirPicker(ctx, {
     id: 'hive-seat-cwd',
     name: 'cwd',
@@ -62,7 +56,7 @@ export function openSeat(ctx, roomId, seatId) {
     name: name.value.trim() || null,
     model: modelEffort.getModel() || null,
     effort: modelEffort.getEffort() || null,
-    mode: mode.value,
+    ...(mode.value && mode.value !== selected.id ? { mode: mode.value } : {}),
     cwd: dirPicker.getValue() || null,
   }), 'primary');
   const remove = button(L(ctx, 'roomSeatRemove'), () => submit('room-seat-remove'), 'danger');
