@@ -254,7 +254,7 @@ test('an old reply cannot detach a newer visit, and multiple viewers share the c
   assert.deepEqual(socket.ops, ['link', 'attach', 'attach', 'detach']);
 });
 
-test('the app rebuilds devices on hive reset and merges only current legacy, log and live records', async t => {
+async function appFixture(t) {
   const { Socket, sockets } = transport(t);
   installDOM(t);
   const app = document.createElement('div');
@@ -270,7 +270,7 @@ test('the app rebuilds devices on hive reset and merges only current legacy, log
   t.mock.method(Node.prototype, 'getContext', () => canvas);
   t.after(() => { win.dispatchEvent(new Event('beforeunload')); Object.assign(globalThis, previous); });
   t.mock.method(globalThis, 'fetch', async () => Response.json({}));
-  await import('../web/main.js');
+  await import('../web/main.js?' + encodeURIComponent(t.name));
   await settle();
   const [socket] = sockets;
   await socket.link();
@@ -281,6 +281,43 @@ test('the app rebuilds devices on hive reset and merges only current legacy, log
     update();
   };
   const here = id => ({ here: { id, agents: [], sessions: [] } });
+  return { app, win, socket, sockets, update, devices, reset, here };
+}
+
+test('a confirmed permission survives immediate reopen and unrelated snapshots before the session feed catches up', async t => {
+  const { app, win, socket, reset, update } = await appFixture(t);
+  const seat = { id: 's', agent: 'dsh', node: 'host', mode: 'default' };
+  const session = { key: 'dsh/one', agent: 'dsh', room: 'r', seat: 's', mode: 'default' };
+  reset('hive', [{ here: { id: 'host', agents: ['dsh'], sessions: [session] } }, { room: 'r' }], 'h1');
+  reset('t/r/log', [{ id: '1', at: [1, 'host'], seat }], 'log1');
+  location.hash = '#/room/r';
+  win.dispatchEvent(new Event('hashchange'));
+  app.querySelector('.rm-head-members').click();
+  const open = () => {
+    document.body.querySelector('.hw-member-row').querySelector('.icon-btn').click();
+    return document.body.querySelector('.hw-seat-mode');
+  };
+  const save = async mode => {
+    document.body.querySelector('.hw-seat-config').querySelector('.primary').click();
+    assert.equal(socket.frames.at(-1).mode, mode);
+    await socket.reply('room-seat-config', { seat: { ...seat, mode }, reset: false });
+    assert.equal(document.body.querySelector('.hw-seat-mode'), null);
+  };
+  open().value = 'bypassPermissions';
+  await save('bypassPermissions');
+  const reopened = open();
+  assert.equal(reopened.value, 'bypassPermissions');
+  socket.data('host/talk', [[1, { text: 'unrelated' }]]);
+  update();
+  assert.equal(reopened.value, 'bypassPermissions');
+  reopened.value = 'default';
+  await save('default');
+  assert.equal(open().value, 'default');
+  await settle();
+});
+
+test('the app rebuilds devices on hive reset and merges only current legacy, log and live records', async t => {
+  const { app, win, socket, sockets, update, devices, reset, here } = await appFixture(t);
   reset('hive', [here('A'), here('B')], 'h1');
   assert.equal(devices(), 2);
   reset('hive', [here('A')], 'h2');

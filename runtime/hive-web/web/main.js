@@ -54,6 +54,16 @@ const ctx = {
   back() { if (location.hash && location.hash !== '#/hive') history.back(); else go('hive'); },
   modal: openModal,
   onModel(listener) { modelListeners.add(listener); return () => modelListeners.delete(listener); },
+  confirmSessionMode(session, mode) {
+    const device = raw.devices.get(session.host);
+    const bound = device?.sessions?.find(item => item.key === session.key && item.room === session.room && item.seat === session.seat);
+    if (!bound) return;
+    if (bound.mode !== mode) {
+      const sessions = device.sessions.map(item => item === bound ? { ...item, mode } : item);
+      raw.devices.set(session.host, { ...device, sessions });
+    }
+    refreshModel();
+  },
   openSide(roomId, onRecipient) { return openSide(ctx, roomId, onRecipient); },
   openNew(roomId, opts) { return openNew(ctx, roomId, opts); },
   openSeat(roomId, seatId) { return openSeat(ctx, roomId, seatId); },
@@ -79,15 +89,17 @@ function snapshot(until = null) {
   }, { until });
 }
 
+function refreshModel() {
+  clearTimeout(modelTimer);
+  modelTimer = null;
+  ctx.model = snapshot();
+  for (const listener of [...modelListeners]) { try { listener(ctx.model); } catch { /* a closed view */ } }
+  currentView?.update?.(ctx.model);
+  updateTop();
+}
+
 function scheduleModel() {
-  if (modelTimer) return;
-  modelTimer = setTimeout(() => {
-    modelTimer = null;
-    ctx.model = snapshot();
-    for (const listener of [...modelListeners]) { try { listener(ctx.model); } catch { /* a closed view */ } }
-    currentView?.update?.(ctx.model);
-    updateTop();
-  }, 30);
+  if (!modelTimer) modelTimer = setTimeout(refreshModel, 30);
 }
 
 function resetHive() {

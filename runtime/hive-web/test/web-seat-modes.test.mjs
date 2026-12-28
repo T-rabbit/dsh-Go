@@ -19,10 +19,12 @@ function editor(t, lang) {
   installDOM(t);
   t.mock.method(globalThis, 'fetch', async () => Response.json({ agents: {}, presets: [] }));
   const calls = [];
+  const listeners = new Set();
   const root = document.createElement('main');
   const ctx = {
     lang, t: (key, params) => translate(lang, key, params),
-    modal(node) { root.append(node); return () => node.remove(); },
+    onModel(listener) { listeners.add(listener); return () => listeners.delete(listener); },
+    modal(node, className, onClose) { root.append(node); return () => { node.remove(); onClose?.(); }; },
     async call(op, patch) { calls.push({ op, patch }); },
   };
   const panel = createHivePanel(ctx);
@@ -56,8 +58,41 @@ function editor(t, lang) {
     assert.equal(calls.at(-1).op, 'room-seat-config');
     return calls.at(-1).patch;
   }
-  return { open, save, root, ctx, calls };
+  function publish(mode) {
+    const seat = ctx.model.room('r').seats[0];
+    seat.session.mode = mode;
+    for (const listener of listeners) listener(ctx.model);
+  }
+  return { open, save, root, ctx, calls, publish, listeners };
 }
+
+test('a late permission update follows the bound session without sending mode for a nickname edit', async t => {
+  const { open, root, publish, save, listeners } = editor(t, 'zh');
+  const select = await open('dsh', 'default', { mode: 'default' });
+  root.querySelector('input').value = 'Reviewer';
+  publish('bypassPermissions');
+  assert.equal(select.value, 'bypassPermissions');
+  const patch = await save();
+  assert.equal(patch.name, 'Reviewer');
+  assert.ok(!Object.hasOwn(patch, 'mode'));
+  assert.equal(listeners.size, 0);
+});
+
+test('explicit default drafts survive late updates and compare against the updated permission', async t => {
+  const { open, publish, save } = editor(t, 'zh');
+  for (const [agent, initial, granted] of [
+    ['dsh', 'default', 'bypassPermissions'], ['codex', 'auto', 'full-access'], ['acp:agy', 'default', 'accept-edits'],
+  ]) {
+    const select = await open(agent, initial, { mode: initial });
+    for (const value of [granted, initial]) {
+      select.value = value;
+      select.dispatchEvent(new Event('change'));
+    }
+    publish(granted);
+    assert.equal(select.value, initial);
+    assert.equal((await save()).mode, initial);
+  }
+});
 
 test('the editor follows the bound session and sends an explicit return to the default', async t => {
   const { open, save } = editor(t, 'zh');
@@ -78,7 +113,7 @@ test('the editor follows the bound session and sends an explicit return to the d
 });
 
 test('cancel, unchanged saves and unrelated edits leave the bound permission alone', async t => {
-  const { open, save, root, ctx, calls } = editor(t, 'en');
+  const { open, save, root, ctx, calls, listeners } = editor(t, 'en');
   const session = { mode: 'bypassPermissions' };
   const initial = await open('dsh', 'default', session);
   assert.equal(initial.value, session.mode);
@@ -86,6 +121,7 @@ test('cancel, unchanged saves and unrelated edits leave the bound permission alo
   const close = openSeat(ctx, 'r', 's');
   root.querySelector('.hw-seat-mode').value = 'default';
   close();
+  assert.equal(listeners.size, 0);
   assert.equal(calls.length, 1);
   const select = await open('dsh', 'default', session);
   select.value = 'default';

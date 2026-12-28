@@ -22,14 +22,26 @@ export function openSeat(ctx, roomId, seatId) {
   });
   const mode = el('select', 'hw-input hw-seat-mode');
   // A conversation brought into the room can already have its own permission mode.
-  const currentMode = seat.session?.mode ?? seat.mode ?? cellOfSeat(ctx.model, room, seat)?.mode;
-  const { options, selected } = modeOptionsFor(ctx, seat.agent, currentMode);
-  for (const { id, label } of options) {
-    const option = el('option', '', label);
-    option.value = id;
-    mode.append(option);
+  let baseline;
+  let edited = false;
+  mode.addEventListener('change', () => { edited = true; });
+  function syncMode(model) {
+    const latestRoom = model.rooms.find(item => item.id === roomId);
+    const latest = latestRoom?.seats.find(item => item.id === seatId);
+    if (!latest || latest.agent !== seat.agent || latest.node !== seat.node || latest.key !== seat.key) return;
+    const current = latest.session?.mode ?? latest.mode ?? cellOfSeat(model, latestRoom, latest)?.mode;
+    const { options, selected } = modeOptionsFor(ctx, seat.agent, current);
+    if (baseline === selected.id) return;
+    baseline = selected.id;
+    if (edited) return;
+    mode.replaceChildren(...options.map(({ id, label }) => {
+      const option = el('option', '', label);
+      option.value = id;
+      return option;
+    }));
+    mode.value = baseline;
   }
-  mode.value = selected.id;
+  syncMode(ctx.model);
   const dirPicker = createDirPicker(ctx, {
     id: 'hive-seat-cwd',
     name: 'cwd',
@@ -51,7 +63,13 @@ export function openSeat(ctx, roomId, seatId) {
   const submit = async (op, params = {}) => {
     if (save.disabled) return;
     save.disabled = remove.disabled = true;
-    try { await ctx.call(op, { room: roomId, seat: seatId, ...params }); close(); }
+    try {
+      const result = await ctx.call(op, { room: roomId, seat: seatId, ...params });
+      if (params.mode && seat.session && !result?.reset && result?.seat?.mode === params.mode) {
+        ctx.confirmSessionMode?.(seat.session, params.mode);
+      }
+      close();
+    }
     catch { /* ctx.call already reported the failed or unconfirmed submission. */ }
     finally { save.disabled = remove.disabled = false; }
   };
@@ -59,13 +77,13 @@ export function openSeat(ctx, roomId, seatId) {
     name: name.value.trim() || null,
     model: modelEffort.getModel() || null,
     effort: modelEffort.getEffort() || null,
-    ...(mode.value && mode.value !== selected.id ? { mode: mode.value } : {}),
+    ...(mode.value && mode.value !== baseline ? { mode: mode.value } : {}),
     cwd: dirPicker.getValue() || null,
   }), 'primary');
   const remove = button(L(ctx, 'roomSeatRemove'), () => submit('room-seat-remove'), 'danger');
   actions.append(save, remove);
   root.append(actions);
-  const close = ctx.modal(root, 'hw-seat-modal', undefined, title);
+  const close = ctx.modal(root, 'hw-seat-modal', ctx.onModel?.(syncMode), title);
   void loadModelOptions().then((catalog) => modelEffort.updateCatalog(catalog));
   return close;
 }
